@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path, PurePosixPath
 
 from datasette import hookimpl
+from datasette.permissions import PermissionSQL
 from datasette.utils.asgi import Response
 
 try:  # Datasette 1.0+
@@ -38,6 +39,7 @@ except ImportError:  # pragma: no cover
 
 from orpheus import api as orpheus_api
 from orpheus import auth
+from orpheus import exposure as exposure_mod
 from orpheus.store import Store
 
 PLUGIN = "orpheus-datasette"
@@ -73,7 +75,16 @@ def _datasette_identity(datasette, request) -> dict | None:
     is the seam, and it reads whatever `actor_from_request` produced — the
     `--root` actor, `datasette-accounts`, an SSO plugin — without knowing which.
     """
-    actor = request.actor
+    return _identity_for(datasette, request.actor)
+
+
+def _identity_for(datasette, actor) -> dict | None:
+    """The same reading, from the actor alone.
+
+    Split out because the permission hook is handed an actor and no request, and
+    it has to resolve a person exactly as a request does: two readings of "who
+    is this" are two chances to disagree about who is an administrator.
+    """
     if not actor:
         return None
     config = _config(datasette)
@@ -270,6 +281,44 @@ def register_routes():
         (r"^/-/orpheus/wiki/(?P<entity_id>ent_[^/]+)$", entity_page),
         (r"^/-/orpheus/api/(?P<rest>.*)$", api_route),
     ]
+
+
+@hookimpl
+def permission_resources_sql(datasette, actor, action):
+    """Keep Datasette's own pages from showing what `auth.can()` would refuse.
+
+    Every Orpheus route asks `auth.can()`. Datasette's table browser, SQL
+    console, exports, row pages and canned queries never did, so a person who
+    was refused a document by the API could read its extracted rows from
+    `/orpheus/instances_Company.json`. `orpheus/exposure.py` has the rule and
+    the reasons it is coarse; this applies it.
+
+    Administrators are returned `None`, which leaves Datasette's own rules
+    exactly as they were: this hook only ever *narrows*. And "administrator"
+    means what it means everywhere else -- the Orpheus `actors` row, with the
+    provider's word taking precedence only when it is explicit -- not whether
+    the Datasette actor dict happens to carry an `is_admin` key, which is what
+    the `allow` blocks in the generated config test and which is why an
+    administrator promoted inside Orpheus was refused its own `actors` table.
+    """
+    if not exposure_mod.is_guarded(action) or not actor:
+        return None
+    identity = _identity_for(datasette, actor)
+    database = _database(datasette)
+
+    if identity["is_admin"] is True:
+        return None
+    # An explicit "no" from the provider beats a row that has not caught up:
+    # the row is re-synced on the person's next Orpheus request, and until then
+    # a demotion should not be one that does not take.
+    if identity["is_admin"] is None and exposure_mod.row_is_admin(
+            getattr(database, "path", None), identity["idp"],
+            identity["external_id"], identity["pinned"]):
+        return None
+
+    tables, queries = exposure_mod.open_lists(_config(datasette))
+    built = exposure_mod.rules(action, database.name, tables, queries)
+    return PermissionSQL(sql=built[0], params=built[1]) if built else None
 
 
 @hookimpl

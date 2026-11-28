@@ -162,7 +162,7 @@ missing rows.
 
 ## Status
 
-1,111 tests, and an end-to-end loop that drives a real browser.
+1,146 tests, and an end-to-end loop that drives a real browser.
 
 ```bash
 pip install -e '.[dev]'
@@ -216,6 +216,7 @@ at [docs/index.md](docs/index.md):
 | [Provenance and amendment](docs/provenance-and-amendment.md) | How a machine guess becomes a checked fact |
 | [The review queue](docs/review-queue.md) | Reviewing one finding at a time from the keyboard |
 | [The audit trail](docs/audit-trail.md) | The hash chain, and why an anchor only counts once you copy it out |
+| [What Datasette's own pages show](docs/raw-access.md) | Who can read a table, a row page or a canned query, and the one leak this does not close |
 | [Conflicts and lint](docs/conflicts-and-lint.md) | The fourth review verb and the adversarial pass |
 | [What falls due](docs/calendar.md) | The calendar, and the four things it refuses to do |
 | [Network and corroboration](docs/network-and-corroboration.md) | The relation graph, and counting agreement honestly |

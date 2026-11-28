@@ -353,9 +353,11 @@ thirty, and a typo in it silently attributes one person's corrections to
 another. It survives as an optional *pin*, for actors that existed before the
 auth plugin did.
 
-`auth.permission_sql()` emits the row-level rule for whichever plugin is chosen,
-and the `actors` row is the authority for `is_admin` for the same reason: that
-SQL can only read the row.
+`auth.permission_sql()` emits the row-level rule for `visible_documents()`, and
+the `actors` row is the authority for `is_admin` for the same reason: that SQL
+can only read the row. (An earlier version of this paragraph said the SQL fed a
+plugin for "whichever auth provider is chosen" and would filter Datasette's own
+pages. It cannot; see [what Datasette's own pages show](raw-access.md).)
 
 **What would settle it:** confirming what the deployment target actually runs —
 Entra ID, Okta, a government SSO, or nothing yet. Any of them plugs into the
@@ -650,7 +652,8 @@ not implemented.
 
 *The coupling is the real obstacle regardless.* Datasette is not a viewer bolted
 onto SQLite here: it is the browsing surface, the permission enforcement
-(`auth.permission_sql()` feeding `permission_resources_sql`) and the writer
+(`auth.can()` on every route, and a coarser guard in `exposure.py` on Datasette's
+own pages) and the writer
 (`Store.adopt()` borrows its connection and joins its transaction). Changing
 storage engine is not a storage decision, it is rebuilding all three.
 

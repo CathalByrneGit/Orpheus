@@ -70,6 +70,7 @@ out would have made the wiki misleading rather than merely incomplete:
 | [Provenance and amendment](provenance-and-amendment.md) | The hardest part: how a machine guess becomes a checked fact, and how extraction quality gets measured |
 | [The review queue](review-queue.md) | Reviewing one finding at a time from the keyboard, and the 11.6x that justifies it |
 | [The audit trail](audit-trail.md) | The hash chain that turns "nothing should have edited this" into "nothing did" |
+| [What Datasette's own pages show](raw-access.md) | The permission rule that was a comment, why it could not filter rows, and the coarser one that closes every door |
 | [API reference](api-reference.md) | Every route, its permissions, and its response shape |
 | [Deployment](deployment.md) | Running it, and the WAL trap that catches people |
 | [Work on a clock](scheduled-tasks.md) | Scheduled tasks: why a crontab cannot host them, and the machine actor a write with nobody behind it is filed under |

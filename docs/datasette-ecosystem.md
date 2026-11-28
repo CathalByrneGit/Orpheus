@@ -184,7 +184,7 @@ upstream becomes an Orpheus actor on first sight, with the admin bit carried
 across — no user list duplicated in YAML.
 
 Verified against 1.0a38: it starts clean, registers `permission_resources_sql`
-(the hook Orpheus generates SQL for), and a full upload-to-review loop attributes
+(a hook that works on databases, tables and queries, not rows), and a full upload-to-review loop attributes
 correctly to the provisioned actor. Promoting and demoting upstream moves
 `actors.is_admin` in step, which is what keeps `can()` and `permission_sql()`
 from disagreeing.
@@ -217,14 +217,20 @@ Apache 2.0, and the most mature of the four.
 Already named in [open decisions](open-decisions.md) as the model for
 per-document sharing. Two concrete things came out of reading it properly.
 
-**It is the working reference for `permission_resources_sql`.** Orpheus already
-generates the SQL that hook needs, from `auth.permission_sql()`, and ships it as
-a comment in the generated Datasette config because nothing consumes it yet.
-`datasette-paper` consumes it. Its `_datasette_paper_share` table and three-level
-visibility (`private`, `link-view`, `link-edit`) are the same design as Orpheus's
-`document_shares` and `visibility` — so the gap between "Orpheus emits the rule"
-and "Datasette enforces it row by row" is a small plugin, and there is a worked
-example of it.
+**Its share model matches Orpheus's.** Its `_datasette_paper_share` table and
+three-level visibility (`private`, `link-view`, `link-edit`) are the same design
+as Orpheus's `document_shares` and `visibility`.
+
+**A claim made here earlier was wrong, and is corrected rather than dropped.**
+This section used to say `datasette-paper` was "the working reference for
+`permission_resources_sql`" and that the gap between *Orpheus emits the rule* and
+*Datasette enforces it row by row* was "a small plugin". It is not a small
+plugin, because the hook cannot do it: it yields `(parent, child, allow,
+reason)` — databases, tables and queries — and has no row in it. Datasette's one
+row-level hook, `filters_from_request`, is applied by the table view and not by
+a row's own page. The claim was written without checking what the hook could
+express. What was built instead is coarser and is described in
+[what Datasette's own pages show](raw-access.md).
 
 **Its schema is a quiet validation.** Four tables: document metadata, an
 append-only step log, periodic snapshots, per-actor shares. That is structurally
@@ -475,9 +481,9 @@ someone who does not run R".
 2. **`datasette-accounts`**, when Datasette is the front door for real users. It
    deletes real code and closes a named open decision. Check it at `main` first:
    the released versions across this ecosystem lag badly.
-3. **The `permission_resources_sql` plugin**, using `datasette-paper` as the
-   reference. Orpheus already generates the SQL; this is the smallest step from
-   "documented rule" to "enforced rule".
+3. **~~The `permission_resources_sql` plugin~~ — built, differently.** The hook
+   cannot filter rows, so what exists is a coarse rule: administrators only,
+   except what is named open. See [what Datasette's own pages show](raw-access.md).
 4. **Watch `datasette-comments` for a release.** It is the debate gap, it is
    1.0-ready in git, and it needs a frontend build that a release would carry.
 5. **Watch `datasette-enrichments` for a release.** The hook is adopted and the

@@ -1,0 +1,191 @@
+← [Back to index](index.md)
+
+# What Datasette's own pages show
+
+`auth.can()` decides what a person may do with a document, and every Orpheus
+route asks it. Datasette's own pages never did.
+
+That was tested rather than suspected. A signed-in person with no access to a
+private document:
+
+```
+Orpheus API  /-/orpheus/api/documents/<id>        -> 403
+SQL console  select name from instances_Company   -> 200   the extracted rows
+table JSON   /orpheus/instances_Company.json      -> 200
+row page     /orpheus/instances_Company/<id>      -> 200
+canned query /orpheus/amendment_trail.json        -> 200   every amendment, every document
+```
+
+The same person, the same document, refused by one door and served by five. The
+per-document rule lived in `auth.permission_sql()` as a comment in the generated
+config, waiting for a plugin that was never written — and that plugin could not
+have done what the comment said.
+
+## Why it is not a row filter
+
+The comment, and the docs around it, said a `permission_resources_sql` plugin
+would enforce the rule row by row. It cannot. That hook yields
+`(parent, child, allow, reason)`: databases, tables and queries. There is no row
+in it, so it cannot say *this document and not that one*.
+
+Datasette does have a row-level hook, `filters_from_request`. It is applied by
+the **table view** and by nothing else:
+
+| Door | `filters_from_request` applies? |
+|---|---|
+| table page, JSON, CSV | yes |
+| a row's own page | **no** — it runs its own query by primary key |
+| the SQL console | **no** |
+| canned queries | **no** |
+
+A filter on the table would have guarded the list and left
+`/orpheus/instances_Company/<id>` open, and the ids are not secret — entity pages
+list them. A guard with a door beside it is worse than no guard, because people
+stop looking.
+
+The first version of this fix was exactly that: a row filter, prototyped, and it
+looked right until the row page was probed. The earlier claim in
+[the ecosystem notes](datasette-ecosystem.md) — that this was "a small plugin"
+with `datasette-paper` as "a worked example" — was written without checking what
+the hook could express, and is corrected there.
+
+## What is enforced instead
+
+**Everything in the store's database is for administrators, except what is
+named open.** Three actions are guarded — `view-table`, `view-query` and
+`execute-sql` — with one deny at the database level and an allow beneath it for
+each open name. Datasette resolves the more specific rule over the less
+specific, so the allows survive the deny; that was checked against a real
+Datasette, because the other reading (deny beats everything) would have closed
+the wiki without anybody noticing.
+
+| | |
+|---|---|
+| **Open by default** | the `entities` table, which is Datasette's own page behind the wiki index |
+| **Open queries** | none. Every shipped query reads document-scoped rows or the audit trail |
+| **Everything else** | administrators only, including tables added later |
+
+**Default deny is the point.** The list is what is *open*, not what is closed. A
+table added next year by a bundle, a migration or a plugin is closed until
+somebody decides otherwise. The failure being fixed was exactly the opposite: a
+table that is open until somebody remembers.
+
+A test enumerates **every table in the database** and asserts a stranger gets a
+403 for all of them but the open one. Not a list of the tables somebody
+remembered — all of them, read from the store, FTS tables included, because
+`document_pages_fts` holds the document text.
+
+Disabling the guard fails 22 of the 33 tests, including every door above.
+
+### Who is an administrator
+
+The Orpheus `actors` row, with the provider's word taking precedence only when
+it is explicit.
+
+That is not what the `allow: {is_admin: 1}` blocks already in the generated
+config test. Those read a key on the *Datasette* actor, which a provider that
+says nothing about administrators never sets — so a person promoted inside
+Orpheus was refused its own `actors` table. The hook resolves the person exactly
+as a request does (it shares the identity reading), so two readings of *who is
+this* cannot disagree about who is an administrator.
+
+| | |
+|---|---|
+| `--root` | administrator |
+| Orpheus row says admin, provider silent | administrator |
+| provider says admin | administrator |
+| Orpheus row says admin, provider says **no** | not an administrator: a demotion should not be one that does not take |
+| signed in, no Orpheus row yet | not an administrator: fails closed |
+
+The hook only ever **narrows**. For an administrator it returns nothing at all,
+which leaves Datasette's own rules exactly as they were.
+
+The lookup is a synchronous read-only connection of its own, because the hook is
+synchronous and cannot await the database Datasette holds. That is stated
+because the project's invariant is one *writer*: a `mode=ro` reader on a WAL
+database cannot block a writer and cannot be one, and a test asserts it cannot
+write. It costs about 0.7 ms a check, measured; answers are remembered for a
+second, so a page that makes dozens of checks pays once, and a demotion lingers
+for at most that second. Every failure — missing file, locked database, missing
+table, no row — answers *not an administrator*.
+
+## What it costs
+
+Said as a test, because it would otherwise be discovered: **owning a document
+does not open its raw table.** An owner or an editor is refused
+`/orpheus/instances_Company.json` and served by the Orpheus pages, which filter
+row by row. A reviewer who liked browsing their own documents' tables in the
+raw Datasette view has lost that.
+
+It is the price of closing every door at once, and it is smaller than it sounds:
+the document page, the review queue, the wiki and the calendar are how
+non-administrators work, and they enforce `auth.can()`. Raw tables were never
+documented as a surface for them. The one thing that would give it back is a
+row-level permission in Datasette itself, which does not exist.
+
+## Opening something on purpose
+
+```yaml
+plugins:
+  orpheus-datasette:
+    open_tables:  [instance_index]
+    open_queries: [rule_concept_precision]
+```
+
+A recorded decision in a file rather than a code change. `entities` is always
+open whatever this says — the wiki index is a Datasette table page over it, and
+closing it would break the wiki for everybody. Names are bound as parameters,
+never interpolated.
+
+Do not open a table that carries `document_id` unless you mean to publish it to
+everyone signed in. `rule_concept_precision` and `extraction_accuracy_by_confidence`
+are aggregates, which is why they are reasonable candidates; `amendment_trail`
+returns every amendment payload in the store and is not.
+
+## What this does not close
+
+**The wiki page itself.** This guards Datasette's pages. It does not touch
+`GET /entities/<id>`, which is one of our own routes, and which returns, to any
+signed-in person:
+
+```
+filename        secret.txt
+document_id     doc_3c639f53…
+instance_id     inst_secret
+properties      {"name": "Halloran Instruments, Inc."}
+excerpt         "Agreement with Halloran"
+```
+
+for a document that person was refused. `/graph/entities/<id>` and the `/entities`
+list also answer `200` to the same person; their contents were not examined.
+
+This was written elsewhere as "a property of the wiki", and that understated it:
+the *existence* of a page is a defensible design choice; the quoted excerpt of a
+private document is not. It is recorded as a strict expected-failure test
+(`test_a_wiki_page_does_not_quote_a_document_the_reader_cannot_see`), so fixing
+it fails the suite and forces the marker to be removed.
+
+It is not fixed here because fixing it changes what a wiki page *is* when some
+of its sources are hidden — what the counts say, what corroboration is allowed to
+reveal, what merge evidence can show — and that is a decision, not a patch.
+
+**`disabled_at`.** The `actors` table has the column and nothing reads it, so a
+disabled administrator is still an administrator on every door, including this
+one. The guard deliberately does not honour it alone: stricter on one door than
+on the others would be confusing, and the fix is to honour it everywhere.
+
+**Another process.** `orpheus` run at a terminal opens the store directly and
+asks nothing of any of this. That is the CLI's design — it is the operator — but
+it means this guard is about Datasette's pages, not about the file.
+
+## For anything that adds a door
+
+`datasette-mcp` would put an `execute_sql` tool at `/-/mcp`. It would be governed
+by `execute-sql`, so this guard covers it — but that is a reason to check, not to
+assume, and the README of that plugin does not say how an MCP request is
+authenticated. Add it only with a test beside the ones above that asks the same
+question of its endpoint.
+
+---
+
+[← Back to index](index.md)

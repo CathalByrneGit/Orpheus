@@ -117,12 +117,15 @@ cannot see any of it. This is a room for arguing about the corpus, not a second
 way to write to it — the ways to write to it are review, `record`, and the
 suggestion queue, all of which are typed and all of which are audited.
 
-**An entity page's name is visible to anyone signed in.** The wiki has never
-been per-document permissioned — a page is a projection over mentions from many
-documents — so an entity reference resolves for any actor, even one who cannot
-read the documents behind it. That is a property of the wiki rather than of this
-feature, but a drafting space makes it easier to reach, so it is stated here
-rather than discovered.
+**An entity page is visible to anyone signed in, and it carries more than its
+name.** The wiki has never been per-document permissioned — a page is a
+projection over mentions from many documents — so an entity reference resolves
+for any actor, even one who cannot read the documents behind it. That was
+written here as "a property of the wiki" and understated: the page's own API
+response also carries each source's filename, document id, extracted properties
+and the quoted excerpt. A drafting space makes that easier to reach. It is a
+[known, recorded leak](raw-access.md#what-this-does-not-close), not a design
+choice.
 
 ## Setting it up
 

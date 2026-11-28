@@ -19,7 +19,6 @@ import json
 from pathlib import Path
 
 from . import bundle as bundle_mod
-from .auth import permission_sql
 
 
 def _yaml(value, indent: int = 0) -> str:
@@ -198,17 +197,24 @@ def write_config(path: str | Path = "config/datasette.yml",
 
     permissions = (
         "\n# ---------------------------------------------------------------\n"
-        "# Per-document row-level permissions\n"
+        "# What Datasette's own pages show\n"
         "#\n"
-        "# Datasette's own allow blocks gate a whole table or database, not\n"
-        "# rows. The rules below are what a permission_resources_sql plugin\n"
-        "# hook should run; they are generated from auth.permission_sql(), so\n"
-        "# they cannot drift from what the API enforces. Bind :actor_id.\n"
-        "# ---------------------------------------------------------------\n"
-        + "\n".join("# " + line for line in permission_sql("view").split("\n"))
-        + "\n#\n"
-        + "\n".join("# " + line for line in permission_sql("edit").split("\n"))
-        + "\n")
+        "# auth.can() guards every Orpheus route. Datasette's table browser,\n"
+        "# SQL console, exports, row pages and canned queries never asked it,\n"
+        "# and the permission hook cannot filter rows -- it yields (parent,\n"
+        "# child, allow, reason): databases, tables, queries. So the plugin\n"
+        "# applies a coarser rule that closes every door at once: everything in\n"
+        "# this database is for administrators except what is named open.\n"
+        "#\n"
+        "# Open by default: the `entities` table (the wiki index).\n"
+        "# To open another, deliberately, under plugins -> orpheus-datasette:\n"
+        "#\n"
+        "#   open_tables:  [instance_index]\n"
+        "#   open_queries: [rule_concept_precision]\n"
+        "#\n"
+        "# A table or query added later is closed until it is named here.\n"
+        "# See docs/raw-access.md.\n"
+        "# ---------------------------------------------------------------\n")
 
     path.write_text(header
                     + _yaml(build_config(bundle, database_name, storage_root,

@@ -118,14 +118,18 @@ def test_the_plugin_is_told_where_to_write_not_where_to_call(generated):
     assert plugin["storage_root"] == "storage"
 
 
-def test_the_permission_rule_is_emitted_for_the_datasette_hook(tmp_path):
+def test_the_config_says_what_actually_guards_datasettes_own_pages(tmp_path):
+    """It used to carry a commented-out SQL dump for a `permission_resources_sql`
+    plugin that was meant to filter rows. That hook yields (parent, child,
+    allow, reason) and cannot, so the comment described something that could
+    never have worked -- and a reader trusting it would have believed the
+    table browser was filtered when it was wide open."""
     paths = write_config(tmp_path / "datasette.yml")
     text = open(paths["config"]).read()
-    # Generated from auth.permission_sql(), so it cannot drift from what the
-    # API enforces.
-    assert "permission_resources_sql" in text
-    assert ":actor_id" in text
-    assert "document_shares" in text
+    assert "open_tables" in text and "open_queries" in text
+    assert "raw-access.md" in text
+    assert "-- Documents an actor may" not in text     # no dead SQL left behind
+    assert ":actor_id" not in text
 
 
 def test_the_serve_command_is_not_immutable_by_default():

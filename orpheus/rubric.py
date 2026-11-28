@@ -98,8 +98,9 @@ SETTLED_QUESTIONS = ("explained", "dismissed")
 ACTIONS = ("view", "edit", "share", "delete")
 SHARE_ROLES = ("viewer", "editor")
 # Matches datasette-paper's three levels, which is not a coincidence: the same
-# shape solves the same problem, and it is the plugin that would enforce these
-# row by row in Datasette.
+# shape solves the same problem. Enforced by `auth.can()` on every Orpheus
+# route; Datasette's own pages cannot enforce it row by row, and are guarded
+# more coarsely by `exposure.py`.
 VISIBILITY = ("private", "link-view", "link-edit")
 CLOUD_POLICIES = ("disabled", "per_user", "org_allow")
 

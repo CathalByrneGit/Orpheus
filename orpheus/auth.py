@@ -7,8 +7,13 @@ over entirely. **Authorisation** — who may see which document — is Orpheus's
 own, because it is about documents rather than about people.
 
 The permission rule is written once, in `can()`, and emitted as SQL by
-`permission_sql()` for Datasette's `permission_resources_sql` hook. One rule,
-two consumers, so the API and the browsing surface cannot drift apart.
+`permission_sql()` for `visible_documents()`. One rule, two consumers, so a list
+and a single check cannot drift apart.
+
+It does **not** reach Datasette's own pages -- the table browser, the SQL
+console, the exports. `permission_resources_sql` works on databases, tables and
+queries, not rows, so it cannot carry this rule; `exposure.py` is what guards
+those, and it is deliberately coarser. See `docs/raw-access.md`.
 """
 
 from __future__ import annotations
@@ -293,10 +298,15 @@ def visible_documents(store: Store, actor: dict | None, limit: int = 100,
 def permission_sql(action: str = "view") -> str:
     """The same rule as `can()`, as SQL for Datasette.
 
-    Datasette's core `allow` blocks gate a whole table or database; per-document
-    rules need a plugin implementing `permission_resources_sql`, and this is the
-    query that hook runs. Generated from one place so the API and the browsing
-    surface enforce one rule rather than two copies that drift.
+    Feeds `visible_documents()`, so a list and a single `can()` enforce one rule
+    rather than two copies that drift.
+
+    **Not** what guards Datasette's own pages, and this docstring used to say it
+    was. `permission_resources_sql` yields `(parent, child, allow, reason)` --
+    databases, tables, queries -- so it cannot express "this document and not
+    that one", and Datasette's one row-level hook is applied by the table view
+    but not by a row's own page. `orpheus/exposure.py` is the coarser rule that
+    closes every door at once.
     """
     require_choice(action, ("view", "edit"), "action")
     visibility = "('link-view', 'link-edit')" if action == "view" else "('link-edit')"

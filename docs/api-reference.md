@@ -59,9 +59,12 @@ documents have no public audience.
 A share cannot be used to widen a share: sharing and deleting stay with the
 owner and administrators.
 
-`auth.permission_sql("view" | "edit")` emits this same rule as SQL for
-Datasette's `permission_resources_sql` plugin hook, generated from one place so
-the two cannot drift. The test suite asserts the two agree for every actor.
+`auth.permission_sql("view" | "edit")` emits this same rule as SQL, and it feeds
+`visible_documents()` and the review queue, so a list and a single check cannot
+drift. The test suite asserts the two agree for every actor.
+
+It does **not** reach Datasette's own pages. Those are guarded by a coarser rule
+— see [what Datasette's own pages show](raw-access.md).
 
 ---
 
