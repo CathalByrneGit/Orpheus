@@ -41,6 +41,7 @@ from . import llm, quality, review, rubric, tensions as tensions_mod
 from . import textract
 from .store import Store
 from .utils import NotFound, OrpheusError, PermissionDenied
+from .visibility import Reader, unrestricted
 
 # (method, pattern, handler, permission) — permission is the action required on
 # the document named by the path, or None for routes that are not about one.
@@ -161,6 +162,33 @@ def public(fn):
 
 def _actor_id(actor: dict | None) -> str | None:
     return actor.get("actor_id") if actor else None
+
+
+def _reader(store, actor) -> Reader:
+    """Who is looking, for the routes that serve corpus-wide views.
+
+    `auth.can()` answers one question about one document. The wiki, the tensions
+    and the relation graph are built from many, and none of their routes used to
+    ask at all -- see `visibility.py` for the rule and why it is all-or-nothing.
+    """
+    return Reader(store, actor)
+
+
+def _see_entity(store, actor, entity_id: str) -> None:
+    """Refuse to act on a page the actor could not read: the answer for a page
+    that is not there, so it cannot be used to find out which pages exist."""
+    found = store.one("SELECT entity_id, merged_into FROM entities "
+                      "WHERE entity_id = ?", (entity_id,))
+    if found is None:
+        raise NotFound(f"No entity {entity_id!r}.")
+    landed = entities_mod.get_entity(store, entity_id)["entity_id"]
+    if not _reader(store, actor).sees_entity(landed):
+        raise NotFound(f"No entity {entity_id!r}.")
+
+
+def _see_tension(store, actor, tension_id: str) -> None:
+    if not _reader(store, actor).sees_tension_id(tension_id):
+        raise NotFound(f"No tension {tension_id!r}.")
 
 
 def _int(body: dict, key: str, default: int) -> int:
@@ -515,10 +543,18 @@ def post_corpus_analysis(store, document_id, actor, body, **_):
 # ---------------------------------------------------------------------------
 
 @route("GET", "/entities")
-def get_entities(store, body, **_):
-    return {"entities": entities_mod.list_entities(
+def get_entities(store, actor, body, **_):
+    limit = _int(body, "limit", 100)
+    viewer = _reader(store, actor)
+    # A restricted reader's page is filtered *after* the query, so the limit has
+    # to be applied after as well: cutting first would hand back fewer than
+    # asked for, and a short page reads as a small corpus.
+    rows = entities_mod.list_entities(
         store, type_id=body.get("type_id"), status=body.get("status"),
-        query=body.get("q"), limit=_int(body, "limit", 100))}
+        query=body.get("q"), limit=limit if viewer.unrestricted else 10_000)
+    if not viewer.unrestricted:
+        rows = [r for r in rows if viewer.sees_entity(r["entity_id"])][:limit]
+    return {"entities": rows}
 
 
 @route("POST", "/entities")
@@ -532,25 +568,41 @@ def post_entity(store, actor, body, **_):
 
 
 @route("GET", "/entities/duplicates")
-def get_duplicate_pages(store, body, **_):
+def get_duplicate_pages(store, actor, body, **_):
     """Pages that look like one thing. The queue cannot show these: every
     mention has a home, so the split is invisible exactly when the machine has
     finished."""
-    return {"pairs": entities_mod.duplicate_pages(
-        store, type_id=body.get("type_id"), limit=_int(body, "limit", 50))}
+    viewer = _reader(store, actor)
+    pairs = entities_mod.duplicate_pages(
+        store, type_id=body.get("type_id"),
+        limit=_int(body, "limit", 50) if viewer.unrestricted else 10_000)
+    if not viewer.unrestricted:
+        # A pair is offered for merging, so both halves must be pages the
+        # reader could open: a pair with one hidden half names it.
+        pairs = [p for p in pairs
+                 if viewer.sees_entity(p["keep"]["entity_id"])
+                 and viewer.sees_entity(p["merge"]["entity_id"])
+                 ][:_int(body, "limit", 50)]
+    return {"pairs": pairs}
 
 
 @route("GET", r"/entities/(?P<entity_id>[^/]+)")
-def get_entity_page(store, entity_id, body, **_):
-    """The page. A projection of mentions, so every line carries a source."""
+def get_entity_page(store, entity_id, actor, body, **_):
+    """The page. A projection of mentions, so every line carries a source.
+
+    A page that rests on a document the reader may not see is not there at all:
+    the same 404 as one that does not exist.
+    """
     return entities_mod.entity_page(
         store, entity_id,
         include_unconfirmed=body.get("include_unconfirmed", "1") not in
-        ("0", "false", "False", False))
+        ("0", "false", "False", False),
+        viewer=_reader(store, actor))
 
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/rename")
 def post_entity_rename(store, entity_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     if not body.get("canonical_name"):
         raise ApiError(400, "Give `canonical_name`.")
     entities_mod.rename_entity(store, entity_id, body["canonical_name"],
@@ -560,6 +612,7 @@ def post_entity_rename(store, entity_id, actor, body, **_):
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/describe")
 def post_entity_describe(store, entity_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     entities_mod.describe_entity(store, entity_id, body.get("description") or "",
                                  _actor_id(actor), note=body.get("note"))
     return {"entity_id": entity_id}
@@ -567,6 +620,7 @@ def post_entity_describe(store, entity_id, actor, body, **_):
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/confirm")
 def post_entity_confirm(store, entity_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     entities_mod.confirm_entity(store, entity_id, _actor_id(actor),
                                 note=body.get("note"))
     return {"entity_id": entity_id, "status": "confirmed"}
@@ -574,6 +628,7 @@ def post_entity_confirm(store, entity_id, actor, body, **_):
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/reject")
 def post_entity_reject(store, entity_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     entities_mod.reject_entity(store, entity_id, _actor_id(actor),
                                note=body.get("note"))
     return {"entity_id": entity_id, "status": "rejected"}
@@ -583,6 +638,8 @@ def post_entity_reject(store, entity_id, actor, body, **_):
 def post_entity_merge(store, entity_id, actor, body, **_):
     if not body.get("merge_id"):
         raise ApiError(400, "Give `merge_id`: the entity being merged away.")
+    _see_entity(store, actor, entity_id)
+    _see_entity(store, actor, body["merge_id"])
     return entities_mod.merge_entities(store, entity_id, body["merge_id"],
                                        _actor_id(actor), note=body.get("note"))
 
@@ -591,6 +648,10 @@ def post_entity_merge(store, entity_id, actor, body, **_):
 def post_entity_link(store, entity_id, actor, body, **_):
     if not body.get("instance_id"):
         raise ApiError(400, "Give `instance_id`.")
+    _see_entity(store, actor, entity_id)
+    auth.require(store, actor,
+                 review.locate_instance(store, body["instance_id"])["document_id"],
+                 "edit")
     return entities_mod.link_mention(
         store, entity_id, body["instance_id"], actor_id=_actor_id(actor),
         basis=body.get("basis", "human"), note=body.get("note"))
@@ -598,12 +659,14 @@ def post_entity_link(store, entity_id, actor, body, **_):
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/mentions/(?P<instance_id>[^/]+)/confirm")
 def post_link_confirm(store, entity_id, instance_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     return entities_mod.confirm_link(store, entity_id, instance_id,
                                      _actor_id(actor), note=body.get("note"))
 
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/mentions/(?P<instance_id>[^/]+)/unlink")
 def post_link_unlink(store, entity_id, instance_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
     return entities_mod.unlink_mention(store, entity_id, instance_id,
                                        _actor_id(actor), note=body.get("note"))
 
@@ -614,29 +677,58 @@ def post_entities_propose(store, actor, body, **_):
 
     Everything it makes is unconfirmed and linked on the weakest basis there
     is. It decides nothing; a person confirming a page is what makes it real.
+
+    It groups every unlinked mention in the store, so what it *answers* is
+    filtered: a restricted reader is told about the pages they could open, not
+    the names of the ones it made from documents they cannot.
     """
-    return entities_mod.propose_entities(store, type_id=body.get("type_id"),
+    made = entities_mod.propose_entities(store, type_id=body.get("type_id"),
                                          actor_id=_actor_id(actor))
+    viewer = _reader(store, actor)
+    if not viewer.unrestricted:
+        made["entities"] = [e for e in made["entities"]
+                            if viewer.sees_entity(e["entity_id"])]
+    return made
 
 
 @route("GET", "/mentions/unlinked")
-def get_unlinked_mentions(store, body, **_):
-    return {"mentions": entities_mod.unlinked_mentions(
+def get_unlinked_mentions(store, actor, body, **_):
+    viewer = _reader(store, actor)
+    limit = _int(body, "limit", 200)
+    if body.get("document_id") and not viewer.can_view(body["document_id"]):
+        raise PermissionDenied(f"Not permitted to view {body['document_id']}.")
+    rows = entities_mod.unlinked_mentions(
         store, type_id=body.get("type_id"), document_id=body.get("document_id"),
-        limit=_int(body, "limit", 200))}
+        limit=limit if viewer.unrestricted else 10_000)
+    if not viewer.unrestricted:
+        rows = [r for r in rows if viewer.can_view(r["document_id"])][:limit]
+    return {"mentions": rows}
 
 
 @route("GET", r"/mentions/(?P<instance_id>[^/]+)/candidates")
-def get_mention_candidates(store, instance_id, body, **_):
-    return {"instance_id": instance_id,
-            "candidates": entities_mod.candidates_for_mention(
-                store, instance_id, limit=_int(body, "limit", 10))}
+def get_mention_candidates(store, instance_id, actor, body, **_):
+    location = review.locate_instance(store, instance_id)
+    auth.require(store, actor, location["document_id"], "view")
+    viewer = _reader(store, actor)
+    limit = _int(body, "limit", 10)
+    found = entities_mod.candidates_for_mention(
+        store, instance_id, limit=limit if viewer.unrestricted else 200)
+    if not viewer.unrestricted:
+        # The candidates are *other* pages, which may rest on documents this
+        # reader may not see even though they may see this mention's.
+        found = [c for c in found if viewer.sees_entity(c["entity_id"])][:limit]
+    return {"instance_id": instance_id, "candidates": found}
 
 
 @route("GET", r"/documents/(?P<document_id>[^/]+)/entities", permission="view")
-def get_document_entities(store, document_id, **_):
+def get_document_entities(store, document_id, actor, **_):
     _refuse_if_redacted(store, document_id)
-    return {"entities": entities_mod.entities_in_document(store, document_id)}
+    viewer = _reader(store, actor)
+    # A page this document is evidence for may also rest on documents the
+    # reader may not see; naming it would say so.
+    return {"entities": [e for e in
+                         entities_mod.entities_in_document(store, document_id)
+                         if viewer.sees_entity(e["entity_id"])]}
 
 
 # ---------------------------------------------------------------------------
@@ -649,12 +741,19 @@ def get_document_entities(store, document_id, **_):
 # after `/entities/<id>` is a page called "duplicates".
 
 @route("GET", "/tensions")
-def get_tensions(store, body, **_):
-    return {"tensions": tensions_mod.list_tensions(
+def get_tensions(store, actor, body, **_):
+    viewer = _reader(store, actor)
+    limit = _int(body, "limit", 200)
+    rows = tensions_mod.list_tensions(
         store, scope=body.get("scope"), subject_id=body.get("subject_id"),
         status=body.get("status"), kind=body.get("kind"),
         open_only=body.get("standing") in ("1", "true", "True", True),
-        limit=_int(body, "limit", 200))}
+        limit=limit if viewer.unrestricted else 10_000)
+    if not viewer.unrestricted:
+        # All or nothing: a tension with a side the reader cannot see would
+        # quote that side in its summary.
+        rows = [r for r in rows if viewer.sees_tension(r)][:limit]
+    return {"tensions": rows}
 
 
 @route("POST", "/tensions")
@@ -674,13 +773,20 @@ def post_tension(store, actor, body, **_):
 
 
 @route("GET", "/tensions/conflicts")
-def get_conflicts(store, body, **_):
+def get_conflicts(store, actor, body, **_):
     """Properties whose reviewed mentions disagree, whether or not recorded.
 
     Reads only. Turning these into rows is `POST /tensions/propose`, because
     the machine can see that two values differ and cannot see whether the
     difference matters.
     """
+    if not actor.get("is_admin"):
+        if not body.get("entity_id"):
+            raise PermissionDenied(
+                "Conflicts across the whole corpus quote values from documents "
+                "you may not be able to read, so they are an administrator "
+                "view. Pass entity_id to ask about one page.")
+        _see_entity(store, actor, body["entity_id"])
     return {"conflicts": tensions_mod.detect_conflicts(
         store, entity_id=body.get("entity_id"), type_id=body.get("type_id"),
         reviewed_only=body.get("reviewed_only", "1") not in
@@ -689,6 +795,12 @@ def get_conflicts(store, body, **_):
 
 @route("POST", "/tensions/propose")
 def post_tensions_propose(store, actor, body, **_):
+    if not actor.get("is_admin"):
+        if not body.get("entity_id"):
+            raise PermissionDenied(
+                "Proposing tensions reads every document in the store, so "
+                "without entity_id it is an administrator action.")
+        _see_entity(store, actor, body["entity_id"])
     return tensions_mod.propose_tensions(
         store, actor_id=_actor_id(actor), entity_id=body.get("entity_id"),
         type_id=body.get("type_id"),
@@ -697,12 +809,16 @@ def post_tensions_propose(store, actor, body, **_):
 
 
 @route("GET", r"/tensions/(?P<tension_id>tns_[^/]+)")
-def get_tension(store, tension_id, **_):
-    return tensions_mod.get_tension(store, tension_id)
+def get_tension(store, tension_id, actor, **_):
+    found = tensions_mod.get_tension(store, tension_id)
+    if not _reader(store, actor).sees_tension_id(tension_id):
+        raise NotFound(f"No tension {tension_id!r}.")
+    return found
 
 
 @route("POST", r"/tensions/(?P<tension_id>tns_[^/]+)/accept")
 def post_tension_accept(store, tension_id, actor, body, **_):
+    _see_tension(store, actor, tension_id)
     """The conflict is real and it stands. A finished piece of review work."""
     return tensions_mod.accept_tension(
         store, tension_id, _actor_id(actor), note=body.get("note"))
@@ -710,6 +826,7 @@ def post_tension_accept(store, tension_id, actor, body, **_):
 
 @route("POST", r"/tensions/(?P<tension_id>tns_[^/]+)/resolve")
 def post_tension_resolve(store, tension_id, actor, body, **_):
+    _see_tension(store, actor, tension_id)
     if not body.get("resolution"):
         raise ApiError(400, "Give `resolution` -- a resolved tension with no "
                             "account of the reasoning looks decided and cannot "
@@ -720,6 +837,7 @@ def post_tension_resolve(store, tension_id, actor, body, **_):
 
 @route("POST", r"/tensions/(?P<tension_id>tns_[^/]+)/withdraw")
 def post_tension_withdraw(store, tension_id, actor, body, **_):
+    _see_tension(store, actor, tension_id)
     if not body.get("reason"):
         raise ApiError(400, "Give `reason`.")
     return tensions_mod.withdraw_tension(
@@ -727,9 +845,12 @@ def post_tension_withdraw(store, tension_id, actor, body, **_):
 
 
 @route("GET", r"/documents/(?P<document_id>[^/]+)/tensions", permission="view")
-def get_document_tensions(store, document_id, **_):
+def get_document_tensions(store, document_id, actor, **_):
     """Every tension this document is a side of, however it is scoped."""
-    return {"tensions": tensions_mod.tensions_for_document(store, document_id)}
+    viewer = _reader(store, actor)
+    return {"tensions": [t for t in
+                         tensions_mod.tensions_for_document(store, document_id)
+                         if viewer.sees_tension(t)]}
 
 
 # ---------------------------------------------------------------------------
@@ -1117,8 +1238,11 @@ def get_graph_map(store, actor, body, **_):
             "read, so it is an administrator view. Pass entity_id to draw one "
             "page and its neighbours instead.")
 
-    built = graph_mod.build(store, reviewed_only=reviewed_only)
+    built = graph_mod.build(store, reviewed_only=reviewed_only,
+                            viewer=_reader(store, actor))
     nodes, edges = built["nodes"], built["edges"]
+    if entity_id and entity_id not in nodes:
+        raise NotFound(f"No entity {entity_id!r} in the graph.")
 
     if entity_id:
         depth = max(1, min(_int(body, "depth", 2), 4))
@@ -1144,23 +1268,25 @@ def get_graph_map(store, actor, body, **_):
 
 
 @route("GET", "/graph/edges")
-def get_graph_edges(store, body, **_):
+def get_graph_edges(store, actor, body, **_):
     """Canonical relations between pages, each with every source behind it."""
     return {"edges": graph_mod.canonical_edges(
         store, link_type_id=body.get("link_type_id"),
-        reviewed_only=body.get("reviewed_only") in ("1", "true", "True", True)),
+        reviewed_only=body.get("reviewed_only") in ("1", "true", "True", True),
+        viewer=_reader(store, actor)),
         "coverage": graph_mod.coverage(store)}
 
 
 @route("GET", r"/graph/entities/(?P<entity_id>ent_[^/]+)")
-def get_neighbourhood(store, entity_id, body, **_):
+def get_neighbourhood(store, entity_id, actor, body, **_):
     """One page and what surrounds it. The view an agent or reviewer wants."""
     return graph_mod.neighbourhood(store, entity_id,
-                                   depth=_int(body, "depth", 1))
+                                   depth=_int(body, "depth", 1),
+                                   viewer=_reader(store, actor))
 
 
 @route("GET", "/graph/paths")
-def get_paths(store, body, **_):
+def get_paths(store, actor, body, **_):
     """How two pages are connected, with the evidence for every hop.
 
     Each chain names its weakest link: one running through an unconfirmed
@@ -1173,7 +1299,7 @@ def get_paths(store, body, **_):
     return graph_mod.paths_between(
         store, body["from"], body["to"],
         max_paths=_int(body, "max_paths", 5),
-        max_length=_int(body, "max_length", 6))
+        max_length=_int(body, "max_length", 6), viewer=_reader(store, actor))
 
 
 @route("GET", "/graph/centrality")
@@ -1250,8 +1376,10 @@ def get_corroboration(store, actor, body, **_):
 
 
 @route("GET", r"/entities/(?P<entity_id>ent_[^/]+)/corroboration")
-def get_entity_corroboration(store, entity_id, **_):
-    return corroboration_mod.for_entity(store, entity_id)
+def get_entity_corroboration(store, entity_id, actor, **_):
+    _see_entity(store, actor, entity_id)
+    return corroboration_mod.for_entity(store, entity_id,
+                                        viewer=_reader(store, actor))
 
 
 # ---------------------------------------------------------------------------

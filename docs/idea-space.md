@@ -117,15 +117,12 @@ cannot see any of it. This is a room for arguing about the corpus, not a second
 way to write to it — the ways to write to it are review, `record`, and the
 suggestion queue, all of which are typed and all of which are audited.
 
-**An entity page is visible to anyone signed in, and it carries more than its
-name.** The wiki has never been per-document permissioned — a page is a
-projection over mentions from many documents — so an entity reference resolves
-for any actor, even one who cannot read the documents behind it. That was
-written here as "a property of the wiki" and understated: the page's own API
-response also carries each source's filename, document id, extracted properties
-and the quoted excerpt. A drafting space makes that easier to reach. It is a
-[known, recorded leak](raw-access.md#what-this-does-not-close), not a design
-choice.
+**An entity reference resolves only for a reader who may see everything the page
+rests on.** A page is built from mentions in many documents, so one that rests on
+a document you cannot read resolves to nothing for you, the same as a page that
+does not exist ([why](raw-access.md#what-this-does-not-close)). Two people opening
+the same memo can therefore see different cards, which is the point of resolving
+per viewer.
 
 ## Setting it up
 

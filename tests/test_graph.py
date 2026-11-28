@@ -575,7 +575,15 @@ def test_the_whole_corpus_map_is_administrator_only(corpus):
     assert status == 403
     assert "entity_id" in refused["error"]["message"]
 
-    # Centred on one page it is the scoped view, and needs no such permission.
+    # Centred on one page it is the scoped view, and needs no admin permission
+    # -- only the right to see everything the page rests on.
+    assert _map(corpus, who=ordinary, entity_id="ent_A")[0] == 404
+    corpus.insert("actors", {"actor_id": "act_b", "display_name": "Bea",
+                             "is_admin": 0, "created_at": "2026-01-01T00:00:00Z"})
+    for document_id in ("doc_1", "doc_2", "doc_3"):
+        corpus.insert("document_shares", {
+            "document_id": document_id, "actor_id": "act_b", "role": "viewer",
+            "granted_at": "2026-01-01T00:00:00Z"})
     assert _map(corpus, who=ordinary, entity_id="ent_A")[0] == 200
 
 

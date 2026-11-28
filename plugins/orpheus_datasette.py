@@ -283,6 +283,25 @@ def register_routes():
     ]
 
 
+def _actor_is_admin(datasette, actor) -> bool:
+    """Administrator as it means everywhere else: the Orpheus `actors` row, with
+    the provider's word taking precedence only when it is explicit.
+
+    An explicit "no" from the provider beats a row that has not caught up: the
+    row is re-synced on the person's next Orpheus request, and until then a
+    demotion should not be one that does not take.
+    """
+    identity = _identity_for(datasette, actor)
+    if identity["is_admin"] is True:
+        return True
+    if identity["is_admin"] is None:
+        database = _database(datasette)
+        return exposure_mod.row_is_admin(
+            getattr(database, "path", None), identity["idp"],
+            identity["external_id"], identity["pinned"])
+    return False
+
+
 @hookimpl
 def permission_resources_sql(datasette, actor, action):
     """Keep Datasette's own pages from showing what `auth.can()` would refuse.
@@ -303,17 +322,8 @@ def permission_resources_sql(datasette, actor, action):
     """
     if not exposure_mod.is_guarded(action) or not actor:
         return None
-    identity = _identity_for(datasette, actor)
     database = _database(datasette)
-
-    if identity["is_admin"] is True:
-        return None
-    # An explicit "no" from the provider beats a row that has not caught up:
-    # the row is re-synced on the person's next Orpheus request, and until then
-    # a demotion should not be one that does not take.
-    if identity["is_admin"] is None and exposure_mod.row_is_admin(
-            getattr(database, "path", None), identity["idp"],
-            identity["external_id"], identity["pinned"]):
+    if _actor_is_admin(datasette, actor):
         return None
 
     tables, queries = exposure_mod.open_lists(_config(datasette))
@@ -536,8 +546,11 @@ async def wiki_index(datasette, request):
         "duplicates": (dupes or {}).get("pairs", []),
         "contested": [e for e in entities if e.get("n_tensions")],
         "unchecked_tensions": sum(1 for t in tensions if t["status"] == "open"),
+        # The raw table spans every document, so only an administrator may open
+        # it; everyone else uses this page, which filters by what they may see.
         "table_url": datasette.urls.path(
-            f"/{_config(datasette).get('database', DEFAULT_DATABASE)}/entities"),
+            f"/{_config(datasette).get('database', DEFAULT_DATABASE)}/entities")
+        if _actor_is_admin(datasette, request.actor) else None,
         "error": request.args.get("error"),
         "note": request.args.get("note"),
     })

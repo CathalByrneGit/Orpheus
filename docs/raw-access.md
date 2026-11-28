@@ -61,7 +61,7 @@ the wiki without anybody noticing.
 
 | | |
 |---|---|
-| **Open by default** | the `entities` table, which is Datasette's own page behind the wiki index |
+| **Open by default** | nothing. `entities` was open until the wiki routes learned to filter; the raw table names private documents, so it is closed like the rest |
 | **Open queries** | none. Every shipped query reads document-scoped rows or the audit trail |
 | **Everything else** | administrators only, including tables added later |
 
@@ -132,10 +132,8 @@ plugins:
     open_queries: [rule_concept_precision]
 ```
 
-A recorded decision in a file rather than a code change. `entities` is always
-open whatever this says — the wiki index is a Datasette table page over it, and
-closing it would break the wiki for everybody. Names are bound as parameters,
-never interpolated.
+A recorded decision in a file rather than a code change. Names are bound as
+parameters, never interpolated.
 
 Do not open a table that carries `document_id` unless you mean to publish it to
 everyone signed in. `rule_concept_precision` and `extraction_accuracy_by_confidence`
@@ -144,30 +142,32 @@ returns every amendment payload in the store and is not.
 
 ## What this does not close
 
-**The wiki page itself.** This guards Datasette's pages. It does not touch
-`GET /entities/<id>`, which is one of our own routes, and which returns, to any
-signed-in person:
+**Nothing in this list is a Datasette surface, but one used to be here.** The
+wiki page, the entity list, tensions, the relation graph and reference cards are
+our own routes, and they never asked `auth.can()` at all: a person refused a
+private contract read its filename, document id, extracted properties and quoted
+excerpt from `GET /entities/<id>`. That is closed, by the rule in
+`orpheus/visibility.py`, and kept closed by `tests/test_route_sweep.py`, which
+enumerates every GET route as a stranger.
 
-```
-filename        secret.txt
-document_id     doc_3c639f53…
-instance_id     inst_secret
-properties      {"name": "Halloran Instruments, Inc."}
-excerpt         "Agreement with Halloran"
-```
+**The rule is all or nothing.** A page, a tension or a relation is visible only
+if *every* document it rests on is; otherwise it is the same 404 as one that does
+not exist. The alternative, showing the page with the sources the reader may see
+and counting the rest, would let a page look more settled than it is: the dispute
+is the first thing a filter hides. The cost is stated: for a non-administrator
+the wiki is sparser, because a page spanning documents that belong to different
+people is visible only to somebody who may see all of them.
 
-for a document that person was refused. `/graph/entities/<id>` and the `/entities`
-list also answer `200` to the same person; their contents were not examined.
+Two smaller things that remain, stated rather than hidden:
 
-This was written elsewhere as "a property of the wiki", and that understated it:
-the *existence* of a page is a defensible design choice; the quoted excerpt of a
-private document is not. It is recorded as a strict expected-failure test
-(`test_a_wiki_page_does_not_quote_a_document_the_reader_cannot_see`), so fixing
-it fails the suite and forces the marker to be removed.
-
-It is not fixed here because fixing it changes what a wiki page *is* when some
-of its sources are hidden — what the counts say, what corroboration is allowed to
-reveal, what merge evidence can show — and that is a decision, not a patch.
+- `GET /graph/map` and `GET /graph/edges` return a `coverage` block of corpus-wide
+  counts. They are aggregates with no content, but they are computed over every
+  document, so a restricted reader's coverage describes a corpus larger than
+  the one they can see.
+- **Wiki writes are open to any signed-in person**, as the API reference says.
+  A stranger could rename a page they can now no longer read; the entity-keyed
+  writes now refuse a page the actor cannot see, but the wiki has no notion of
+  who *may edit* a page they can see. That is a policy decision, not a patch.
 
 **`disabled_at`.** The `actors` table has the column and nothing reads it, so a
 disabled administrator is still an administrator on every door, including this

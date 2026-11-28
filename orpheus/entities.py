@@ -1354,7 +1354,7 @@ def _page_for(store: Store, type_id: str, canonical_name: str,
 # ---------------------------------------------------------------------------
 
 def entity_page(store: Store, entity_id: str,
-                include_unconfirmed: bool = True) -> dict:
+                include_unconfirmed: bool = True, viewer=None) -> dict:
     """Everything known about an entity, with a source on every line.
 
     This is the shape the wiki renders. Note what it does *not* do: it never
@@ -1366,12 +1366,22 @@ def entity_page(store: Store, entity_id: str,
 
     `include_unconfirmed` is the collapsible half of the page: confirmed facts
     are what the wiki asserts, proposals sit behind a disclosure.
+
+    `viewer` is who is looking (see `visibility.py`); `None` is an internal
+    caller and sees everything, as this always did. A page that rests on a
+    document the viewer may not see is **not there** -- the same `NotFound` as a
+    page that does not exist -- rather than shown without that source, because a
+    page missing a source it cannot name can look more settled than it is.
     """
     # Both read mentions, so they are imported here rather than at module top.
     from . import corroboration as corroboration_mod
     from . import tensions as tensions_mod
 
     entity = get_entity(store, entity_id)
+    if viewer is not None and not viewer.sees_entity(entity["entity_id"]):
+        # The message of a page that is not there, and nothing more: a
+        # different one would tell the reader which pages exist.
+        raise NotFound(f"No entity {entity_id!r}.")
     links = store.query(
         "SELECT instance_id, document_id, basis, confidence, status, "
         "       linked_by, linked_at, note "
@@ -1437,12 +1447,18 @@ def entity_page(store: Store, entity_id: str,
     by_instance = tensions_mod.tensions_for_instances(
         store, [m["instance_id"] for m in mentions])
     for record in mentions:
-        record["tensions"] = by_instance.get(record["instance_id"], [])
+        # A mention can be a side of a tension raised on a *different* page,
+        # whose other side is in a document this viewer may not see; its
+        # summary would quote that side.
+        record["tensions"] = [
+            t for t in by_instance.get(record["instance_id"], [])
+            if viewer is None or viewer.sees_tension_id(t["tension_id"])]
     contested = {t["property_id"] for t in standing if t["property_id"]}
 
     # The mirror. Where the documents agree, and -- the part that matters --
     # whether the agreement is several sources or one sentence copied about.
-    agreement = corroboration_mod.for_entity(store, entity["entity_id"])
+    agreement = corroboration_mod.for_entity(store, entity["entity_id"],
+                                             viewer=viewer)
 
     return {
         "entity": entity,

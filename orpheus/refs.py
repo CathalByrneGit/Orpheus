@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from . import auth
 from . import entities as entities_mod
+from .visibility import Reader
 from .store import Store
 
 # What each id prefix points at. Taken from `new_id()`'s prefixes rather than
@@ -144,6 +145,10 @@ def _entity(store: Store, ref: str, actor: dict | None) -> dict:
     if landed is None:                               # pragma: no cover - dangling
         return _card(ref, NOT_FOUND)
     entity_id = landed["entity_id"]
+    if not Reader(store, actor).sees_entity(entity_id):
+        # Same card as a page that is not there: telling them apart would say
+        # which pages exist.
+        return _card(ref, NOT_FOUND)
 
     mentions = store.scalar(
         "SELECT COUNT(*) FROM entity_mentions WHERE entity_id = ? "

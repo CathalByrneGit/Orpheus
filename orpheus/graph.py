@@ -82,7 +82,7 @@ DEFAULT_BETWEENNESS_SAMPLE = 100
 # ---------------------------------------------------------------------------
 
 def canonical_edges(store: Store, link_type_id: str | None = None,
-                    reviewed_only: bool = False) -> list[dict]:
+                    reviewed_only: bool = False, viewer=None) -> list[dict]:
     """One row per `(from_page, link_type, to_page)`, with every source behind it.
 
     The join that makes the rest of this module possible, and the answer to a
@@ -123,6 +123,15 @@ def canonical_edges(store: Store, link_type_id: str | None = None,
         "JOIN entities te ON te.entity_id = COALESCE(te0.merged_into, te0.entity_id) "
         "LEFT JOIN documents d ON d.document_id = e.document_id "
         f"WHERE {' AND '.join(clauses)}", tuple(params))
+
+    if viewer is not None and not viewer.unrestricted:
+        # A relation is shown only if its own document and both its pages are
+        # visible. Filtered before grouping, so a relation asserted by one
+        # document the viewer may see and one they may not is a relation with
+        # one source -- which is what they can actually know.
+        rows = [r for r in rows
+                if viewer.sees_edge(r["document_id"], r["from_entity_id"],
+                                    r["to_entity_id"])]
 
     grouped: dict[tuple, dict] = {}
     for row in rows:
@@ -244,13 +253,15 @@ def _projectable_edges(store: Store, total: int) -> int:
         tuple(EXCLUDED) + tuple(named) + tuple(named)) or 0
 
 
-def build(store: Store, reviewed_only: bool = False) -> dict:
+def build(store: Store, reviewed_only: bool = False, viewer=None) -> dict:
     """Nodes and adjacency, ready for the structural functions below."""
-    edges = canonical_edges(store, reviewed_only=reviewed_only)
+    edges = canonical_edges(store, reviewed_only=reviewed_only, viewer=viewer)
     nodes: dict[str, dict] = {}
     for row in store.query(
             "SELECT entity_id, canonical_name, type_id, status FROM entities "
             "WHERE merged_into IS NULL"):
+        if viewer is not None and not viewer.sees_entity(row["entity_id"]):
+            continue
         nodes[row["entity_id"]] = {**row, "degree": 0}
 
     adjacency: dict[str, set] = defaultdict(set)
@@ -709,7 +720,7 @@ def _describe(graph: dict, members: set) -> dict:
 
 def paths_between(store: Store, from_entity_id: str, to_entity_id: str,
                   max_paths: int = 5, max_length: int = 6,
-                  graph: dict | None = None) -> dict:
+                  graph: dict | None = None, viewer=None) -> dict:
     """Every short chain joining two pages, with the evidence for each hop.
 
     The question a corpus is actually asked — *how is this supplier connected to
@@ -722,7 +733,7 @@ def paths_between(store: Store, from_entity_id: str, to_entity_id: str,
     every path carries `weakest`: the least-reviewed hop on it, and whether the
     whole chain has been vouched for.
     """
-    graph = graph or build(store)
+    graph = graph or build(store, viewer=viewer)
     nodes, adjacency = graph["nodes"], graph["adjacency"]
     for entity_id in (from_entity_id, to_entity_id):
         if entity_id not in nodes:
@@ -811,13 +822,16 @@ def _describe_path(path: list[str], nodes: dict,
 # ---------------------------------------------------------------------------
 
 def neighbourhood(store: Store, entity_id: str, depth: int = 1,
-                  graph: dict | None = None) -> dict:
+                  graph: dict | None = None, viewer=None) -> dict:
     """One page and what surrounds it, out to `depth` hops.
 
     What an agent or a reviewer actually wants: the whole graph is too much to
     hold, and one page on its own has no context.
+
+    With a `viewer`, a page the reader may not see is not in the graph, so asking
+    for it is the same NotFound as a page that was never there.
     """
-    graph = graph or build(store)
+    graph = graph or build(store, viewer=viewer)
     nodes, adjacency = graph["nodes"], graph["adjacency"]
     if entity_id not in nodes:
         from .utils import NotFound

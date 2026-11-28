@@ -94,7 +94,7 @@ mention has a home. These are candidates only.</p>
   <input type="search" name="q" value="{{ query }}" placeholder="name contains&hellip;"
          style="width:20em">
   <button type="submit">Search</button>
-  <a href="{{ table_url }}" style="margin-left:1em">Browse all in Datasette &rarr;</a>
+  {% if table_url %}<a href="{{ table_url }}" style="margin-left:1em">Browse all in Datasette &rarr;</a>{% endif %}
   <span style="color:#666">&nbsp;faceted, sortable, exportable</span>
 </form>
 

@@ -216,10 +216,13 @@ def test_every_canned_query_is_closed(site):
     assert "Halloran" not in site.body("stranger", "/orpheus/amendment_trail.json")
 
 
-def test_the_wiki_index_stays_open(site):
-    """Deliberate, and the one exception: the wiki index is Datasette's own
-    table page over `entities`."""
-    assert site.get("stranger", "/orpheus/entities.json") == 200
+def test_the_raw_entities_table_is_closed_but_the_wiki_page_is_not(site):
+    """`entities` used to be the one open table. Its names and "Read from
+    <filename>" descriptions named private documents to everyone signed in, so
+    it is closed like the rest; the wiki index is our own page, which filters."""
+    assert site.get("stranger", "/orpheus/entities.json") == 403
+    assert site.get("stranger", "/-/orpheus/wiki") == 200
+    assert site.get("promoted", "/orpheus/entities.json") == 200
 
 
 # -- people who may legitimately see the document ---------------------------
@@ -315,7 +318,7 @@ def test_a_deployment_can_open_a_table_deliberately(tmp_path):
         assert s.get("stranger", "/orpheus/instance_index.json") == 200
         # And only that one: opening a table is not opening the database.
         assert s.get("stranger", "/orpheus/instances_Company.json") == 403
-        assert s.get("stranger", "/orpheus/entities.json") == 200
+        assert s.get("stranger", "/orpheus/entities.json") == 403
     finally:
         s.close()
 
@@ -351,11 +354,11 @@ def test_only_the_actions_it_has_an_opinion_about_are_guarded():
     assert exposure.rules("insert-row", "orpheus") is None
 
 
-def test_entities_is_always_open_whatever_the_config_says():
+def test_nothing_is_open_unless_the_config_says_so():
     tables, _ = exposure.open_lists({"open_tables": ["documents"]})
-    assert "entities" in tables and "documents" in tables
-    assert exposure.open_lists({})[0] == ("entities",)
-    assert exposure.open_lists(None)[0] == ("entities",)
+    assert tables == ("documents",)
+    assert exposure.open_lists({})[0] == ()
+    assert exposure.open_lists(None)[0] == ()
 
 
 def test_names_from_config_are_bound_and_never_interpolated():
@@ -423,15 +426,8 @@ def test_the_admin_lookup_cannot_write(tmp_path):
         ro.execute("UPDATE actors SET is_admin = 0")
 
 
-# -- the half this does not close, recorded so it is not forgotten ----------
+# -- the half that used to be an expected failure ---------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "KNOWN LEAK, not closed by this change and not a Datasette surface: "
-    "GET /entities/<id> returns the filename, document id, instance id, "
-    "extracted properties and the quoted excerpt of a document the reader may "
-    "not view. Closing it changes what a wiki page *is* when some of its "
-    "sources are hidden, which is a design decision. strict=True so that "
-    "fixing it fails this test and forces the marker to be removed."))
 def test_a_wiki_page_does_not_quote_a_document_the_reader_cannot_see(site):
     import json
     from orpheus import entities

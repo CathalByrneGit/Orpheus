@@ -225,7 +225,7 @@ def corroborated_properties(store: Store, entity_id: str | None = None,
 # ---------------------------------------------------------------------------
 
 def corroborated_relations(store: Store, min_documents: int = MIN_DOCUMENTS,
-                           reviewed_only: bool = False) -> list[dict]:
+                           reviewed_only: bool = False, viewer=None) -> list[dict]:
     """Canonical edges more than one document asserts.
 
     Reads `graph.canonical_edges`, which has already done the projection from
@@ -234,7 +234,8 @@ def corroborated_relations(store: Store, min_documents: int = MIN_DOCUMENTS,
     is one assertion, however many contracts carry it.
     """
     out = []
-    for edge in graph_mod.canonical_edges(store, reviewed_only=reviewed_only):
+    for edge in graph_mod.canonical_edges(store, reviewed_only=reviewed_only,
+                                          viewer=viewer):
         if edge["n_documents"] < min_documents:
             continue
         sources = [{"document_id": s["document_id"], "excerpt": s["evidence"],
@@ -259,10 +260,19 @@ def corroborated_relations(store: Store, min_documents: int = MIN_DOCUMENTS,
 # For a page, and for the corpus
 # ---------------------------------------------------------------------------
 
-def for_entity(store: Store, entity_id: str) -> dict:
-    """Everything corroborated about one page, for the page to render."""
+def for_entity(store: Store, entity_id: str, viewer=None) -> dict:
+    """Everything corroborated about one page, for the page to render.
+
+    With a `viewer`, the page itself must be one they may see (the caller's
+    check); the relations to *other* pages are filtered here, because an edge
+    drawn in a document the viewer may see can lead to a page resting on one they
+    may not.
+    """
+    if viewer is not None and not viewer.sees_entity(entity_id):
+        from .utils import NotFound
+        raise NotFound(f"No entity {entity_id!r}.")
     properties = corroborated_properties(store, entity_id=entity_id)
-    relations = [r for r in corroborated_relations(store)
+    relations = [r for r in corroborated_relations(store, viewer=viewer)
                  if entity_id in (r["from_entity_id"], r["to_entity_id"])]
     return {
         "properties": properties,

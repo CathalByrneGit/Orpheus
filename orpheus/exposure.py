@@ -41,19 +41,16 @@ import sqlite3
 import time
 from pathlib import Path
 
-#: Open to any signed-in person.
+#: Open to any signed-in person. Empty.
 #:
-#: `entities` only, and it is open by design rather than by oversight: the wiki
-#: index is Datasette's own table page over it, and the wiki has never been
-#: per-document permissioned (a page is a projection over mentions from many
-#: documents). That is a property of the wiki, stated in `docs/entities.md`, and
-#: it is the one thing this module deliberately leaves exposed.
-#:
-#: Note what that means for a `DocumentScoped` type: a contract's page carries
-#: the contract's title and a "Read from <filename>" description, so its
-#: *existence* is visible to every signed-in person. Opening it is the
-#: deployment's decision to revisit, not this module's to make quietly.
-OPEN_TABLES: tuple[str, ...] = ("entities",)
+#: `entities` used to be here, because the wiki index was Datasette's own table
+#: page over it and the wiki "was never per-document permissioned". Both were
+#: wrong in a way that mattered: a page is built from mentions in many
+#: documents, and `entities.canonical_name` plus a "Read from <filename>"
+#: description named private contracts to everyone signed in. The wiki now
+#: filters by what the reader may see (`orpheus/visibility.py`), so the raw
+#: table is for administrators like every other.
+OPEN_TABLES: tuple[str, ...] = ()
 
 #: Open to any signed-in person. Empty: every shipped canned query reads
 #: document-scoped rows or the audit trail, and `amendment_trail` returns every
@@ -74,8 +71,7 @@ def open_lists(config: dict | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
     Read from the plugin's config so opening one is a recorded decision in a
     file rather than a code change, and so the default stays the safe one when
-    the key is absent. `entities` is always open: the wiki index is a Datasette
-    table page over it and closing it would break the wiki for everybody.
+    the key is absent.
     """
     config = config or {}
     tables = tuple(dict.fromkeys(
