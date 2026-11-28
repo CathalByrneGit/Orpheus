@@ -72,8 +72,16 @@ def served(tmp_path):
     return datasette
 
 
-def call(fn, datasette, **kwargs):
-    return json.loads(asyncio.run(fn(datasette, {"id": "act_a"}, **kwargs)))
+#: An administrator, as the provider says so. The tools now answer for the
+#: person asking, and an unknown person sees nothing -- so the ordinary tests are
+#: run by somebody who may see everything, and the permission tests by somebody
+#: who may not (`STRANGER`).
+ADMIN = {"id": "act_a", "is_admin": True}
+STRANGER = {"id": "stranger"}
+
+
+def call(fn, datasette, who=ADMIN, **kwargs):
+    return json.loads(asyncio.run(fn(datasette, who, **kwargs)))
 
 
 # -- the review state has to survive into the payload ------------------------
@@ -316,3 +324,86 @@ def test_a_status_the_vocabulary_does_not_have_is_refused(two_pages):
     # conversation ending.
     assert result["recorded"] is False
     assert "same, different, unsure" in result["refused"]
+
+
+# -- the tools answer for the person asking ---------------------------------
+#
+# They call core functions directly and never went through `api.handle`, so none
+# of its per-document checks applied: a person the API refused could ask the
+# model for the same page. Each tool is asked here, as somebody who may not see
+# `doc_1`, for what it holds.
+
+PRIVATE = ["Ardmore", "contract.txt", "doc_1", "inst_1", "12 Ushers Quay"]
+
+
+@pytest.fixture
+def paged(served):
+    """`served`, with the company on a wiki page, and that page's id."""
+    from orpheus import entities
+    store = connect(served.get_database("store").path)
+    entities.propose_entities(store)
+    store.conn.commit()
+    entity_id = store.scalar("SELECT entity_id FROM entities")
+    store.close()
+    return served, entity_id
+
+
+def _says_nothing_private(result, asked=()):
+    text = json.dumps(result)
+    for echoed in asked:                  # an id the caller typed may come back
+        text = text.replace(str(echoed), "")
+    leaked = [t for t in PRIVATE if t in text]
+    assert not leaked, f"a stranger was told {leaked}: {text[:300]}"
+
+
+def test_an_administrator_can_still_read_the_page(paged):
+    served, entity_id = paged
+    page = call(agent.entity_page, served, entity_id=entity_id)
+    assert "Ardmore" in json.dumps(page)               # the control: not a 404 machine
+
+
+@pytest.mark.parametrize("tool,kwargs", [
+    ("entity_page", {"entity_id": "{e}"}),
+    ("connections", {"entity_id": "{e}"}),
+    ("corroboration_for", {"entity_id": "{e}"}),
+    ("compare_pages", {"entity_id": "{e}", "other_entity_id": "{e}"}),
+    ("passage", {"document_id": "doc_1", "page_no": 1}),
+    ("needs_review", {}),
+    ("review_ontology", {}),
+])
+def test_a_stranger_is_refused_by_every_reading_tool(paged, tool, kwargs):
+    served, entity_id = paged
+    kwargs = {k: (entity_id if v == "{e}" else v) for k, v in kwargs.items()}
+    result = call(getattr(agent, tool), served, who=STRANGER, **kwargs)
+    assert "error" in result, result
+    _says_nothing_private(result, asked=kwargs.values())
+
+
+def test_a_stranger_finding_a_name_learns_nothing_about_where_it_is(paged):
+    served, _ = paged
+    result = call(agent.find_entity, served, who=STRANGER,
+                  query="Ardmore Digital Ltd")
+    assert result["pages"] == []
+    assert not result.get("documents_already_carrying_it")
+    assert not result.get("documents_naming_it_with_no_extraction")
+    _says_nothing_private(result, asked=["Ardmore Digital Ltd"])
+
+
+def test_a_stranger_cannot_offer_or_read_through_the_companion(paged):
+    served, _ = paged
+    read = call(agent.read_page, served, who=STRANGER,
+                document_id="doc_1", page_no=1)
+    assert "error" in read
+    _says_nothing_private(read, asked=["doc_1"])
+
+
+def test_a_person_who_may_see_the_document_is_served(paged):
+    """The other half: the filter is about the person, not a blanket refusal."""
+    served, entity_id = paged
+    store = connect(served.get_database("store").path)
+    store.execute("UPDATE documents SET visibility = 'link-view' "
+                  "WHERE document_id = 'doc_1'")
+    store.conn.commit()
+    store.close()
+    page = call(agent.entity_page, served, who=STRANGER, entity_id=entity_id)
+    assert "Ardmore" in json.dumps(page)

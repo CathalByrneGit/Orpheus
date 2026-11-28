@@ -80,6 +80,16 @@ def world(tmp_path):
         "created_at) VALUES ('edge_1','inst_kestrel','inst_secret','suppliedBy',"
         "?,'SECRETWORD supplies','ai_local',1.0,'unconfirmed',datetime('now'))",
         (private,))
+    # A survey candidate quoting the private document, which no other route in
+    # the fixture would otherwise exercise.
+    store.execute(
+        "INSERT INTO ontology_candidates (candidate_id, survey_id, kind, type_id,"
+        " n_documents, n_sampled, status, created_at) VALUES ('cand_1','srv_1',"
+        "'object_type','Widget',1,1,'proposed',datetime('now'))")
+    store.execute(
+        "INSERT INTO ontology_evidence (evidence_id, candidate_id, document_id,"
+        " page_no, excerpt) VALUES ('ev_1','cand_1',?,1,"
+        "'SECRETWORD widget')", (private,))
     entities.propose_entities(store)
     halloran = store.scalar("SELECT entity_id FROM entities "
                             "WHERE canonical_name LIKE 'Halloran%' LIMIT 1")

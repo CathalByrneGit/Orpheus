@@ -378,7 +378,10 @@ def test_a_survey_proposes_and_a_person_decides(api):
     assert status == 200
     assert surveyed["n_candidates"] >= 1
 
-    status, listed = call("GET", "/ontology/candidates", who="owner")
+    # The queue quotes the documents it was proposed from, so an ordinary person
+    # may not read it -- they could not read those documents.
+    assert call("GET", "/ontology/candidates", who="owner")[0] == 403
+    status, listed = call("GET", "/ontology/candidates", who="admin")
     assert status == 200
     # Counted, not claimed -- and the route says so, because a number between
     # 0 and 1 next to a machine's proposal reads as a confidence.

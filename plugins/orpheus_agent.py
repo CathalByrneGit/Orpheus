@@ -37,6 +37,8 @@ try:  # optional: `pip install 'orpheus[agent]'`
 except ImportError:  # pragma: no cover - exercised by not installing the extra
     AgentTool = None
 
+from orpheus import api as orpheus_api
+from orpheus import auth
 from orpheus import companion as companion_mod
 from orpheus import corroboration as corroboration_mod
 from orpheus import entities as entities_mod
@@ -48,7 +50,8 @@ from orpheus import record as record_mod
 from orpheus import registers as registers_mod
 from orpheus import search as search_mod
 from orpheus.store import Store
-from orpheus.utils import OrpheusError
+from orpheus.utils import NotFound, OrpheusError, PermissionDenied
+from orpheus.visibility import Reader
 
 PLUGIN = "orpheus-datasette"
 
@@ -153,6 +156,14 @@ async def _actor_id(datasette, actor):
     dict has a shape -- pinned, is_admin, idp -- and a second copy of it here
     would drift from the first, which is how this went wrong to begin with.
     """
+    return ((await _orpheus_actor(datasette, actor)) or {}).get("actor_id")
+
+
+async def _orpheus_actor(datasette, actor):
+    """The Orpheus actor row (`actor_id`, `is_admin`) behind a Datasette identity,
+    or None. `None` is a stranger to everything: the tools below treat it as a
+    reader who may see nothing, because a forgotten identity is the shape a
+    missing permission check takes and it has to fail closed."""
     if not (actor or {}).get("id"):
         return None
     database = _database(datasette)
@@ -164,8 +175,63 @@ async def _actor_id(datasette, actor):
     identity = plugin._datasette_identity(datasette, _AsRequest(actor))
     if not identity:
         return None
-    resolved = await plugin._resolve_actor(database, identity)
-    return (resolved or {}).get("actor_id")
+    return await plugin._resolve_actor(database, identity)
+
+
+async def _viewing(datasette, actor, fn):
+    """`fn(store, viewer, who)` on the read connection, for the person asking.
+
+    The chat tools call core functions directly and never went through
+    `api.handle`, so none of the per-document checks the routes make applied to
+    them: a person the API refused could ask the model for the same page. Every
+    tool that reads goes through here, so it is given a `Reader` and has to use
+    it, and a refusal is said back as an error the model can relay rather than
+    raised into the conversation.
+    """
+    who = await _orpheus_actor(datasette, actor)
+
+    def run(store):
+        try:
+            return fn(store, Reader(store, who), who)
+        except (NotFound, PermissionDenied) as refused:
+            return {"error": str(refused)}
+    return await _read(datasette, run)
+
+
+async def _refused(datasette, actor, check):
+    """The refusal, as the JSON a tool returns, if `check(store, viewer, who)`
+    raises one; otherwise None. For the tools that write: the question of
+    whether this person may touch the thing is asked before anything is offered
+    or changed, by the same rule the API routes apply."""
+    def run(store, viewer, who):
+        check(store, viewer, who)
+        return None
+    refusal = await _viewing(datasette, actor, run)
+    if isinstance(refusal, dict) and refusal.get("error"):
+        return json.dumps(refusal)
+    return None
+
+
+def _sees_pages(*entity_ids):
+    def check(store, viewer, who):
+        for page in entity_ids:
+            if not viewer.sees_entity(
+                    entities_mod.get_entity(store, page)["entity_id"]):
+                raise NotFound(f"No entity {page!r}.")
+    return check
+
+
+def _reg_admin(who):
+    if not (who or {}).get("is_admin"):
+        raise PermissionDenied("Reference data everybody's answers rest on is "
+                               "an administrator's to vouch for.")
+
+
+def _admin_only(who, what: str):
+    if not (who or {}).get("is_admin"):
+        raise PermissionDenied(
+            f"{what} spans documents you may not be able to read, so it is an "
+            "administrator view.")
 
 
 # ---------------------------------------------------------------------------
@@ -174,14 +240,15 @@ async def _actor_id(datasette, actor):
 
 async def find_entity(datasette, actor, query: str):
     """Is this name in the store, and in what state."""
-    def run(store):
+    def run(store, viewer, who):
         pages = [
             {"entity_id": row["entity_id"], "name": row["canonical_name"],
              "type_id": row["type_id"], "page_status": row["status"]}
             for row in store.query(
                 "SELECT entity_id, canonical_name, type_id, status FROM entities "
                 "WHERE merged_into IS NULL AND canonical_name LIKE ? "
-                "ORDER BY canonical_name LIMIT 25", (f"%{query}%",))]
+                "ORDER BY canonical_name LIMIT 500", (f"%{query}%",))
+            if viewer.sees_entity(row["entity_id"])][:25]
         # Separates the two ways a name can be "not there": extracted but not
         # yet on a page, versus never picked up at all. Only the second is a
         # case for `orpheus_record`; the first is wiki work.
@@ -192,6 +259,12 @@ async def find_entity(datasette, actor, query: str):
         # "nothing in the corpus says it", and those want opposite replies.
         try:
             missed = search_mod.unextracted_mentions(store, query, limit=10)
+            # Documents are the reader's to see or not, one at a time.
+            missed = {**missed,
+                      "unlinked": [h for h in missed["unlinked"]
+                                   if viewer.can_view(h["document_id"])],
+                      "linked_documents": [d for d in missed["linked_documents"]
+                                           if viewer.can_view(d)]}
         except OrpheusError as unavailable:
             missed = {"unlinked": None, "linked_documents": None,
                       "caveat": (f"{unavailable} Until then this cannot tell a "
@@ -212,13 +285,13 @@ async def find_entity(datasette, actor, query: str):
                 "confirmed the page is one real thing, not whether the facts on "
                 "it are checked."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def entity_page(datasette, actor, entity_id: str):
     """Everything the store holds about one page, with its sources."""
-    def run(store):
-        page = entities_mod.entity_page(store, entity_id)
+    def run(store, viewer, who):
+        page = entities_mod.entity_page(store, entity_id, viewer=viewer)
         return {
             "page": page,
             "reading": (
@@ -228,17 +301,17 @@ async def entity_page(datasette, actor, entity_id: str):
                 "once, and saying it plainly is the failure this store exists to "
                 "prevent."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def connections(datasette, actor, entity_id: str, depth: int = 2):
     """What surrounds a page in the relation network, and how checked it is."""
-    def run(store):
-        graph = graph_mod.build(store)
+    def run(store, viewer, who):
+        graph = graph_mod.build(store, viewer=viewer)
         return {
             "coverage": graph_mod.coverage(store),
             "neighbourhood": graph_mod.neighbourhood(
-                store, entity_id, depth=depth, graph=graph),
+                store, entity_id, depth=depth, graph=graph, viewer=viewer),
             "reading": (
                 "Read `coverage` first: it says how much of the corpus reached "
                 "the graph at all. A connection is a question, never a finding — "
@@ -246,12 +319,15 @@ async def connections(datasette, actor, entity_id: str, depth: int = 2):
                 "of it anybody has confirmed. Two parties sharing a "
                 "counterparty is not an allegation about either."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def compare_pages(datasette, actor, entity_id: str, other_entity_id: str):
     """Everything bearing on whether two pages are one thing."""
-    def run(store):
+    def run(store, viewer, who):
+        for page in (entity_id, other_entity_id):
+            if not viewer.sees_entity(entities_mod.get_entity(store, page)["entity_id"]):
+                raise NotFound(f"No entity {page!r}.")
         evidence = entities_mod.resolution_evidence(store, entity_id,
                                                     other_entity_id)
         verdict = entities_mod.resolution_verdict(store, entity_id,
@@ -280,7 +356,7 @@ async def compare_pages(datasette, actor, entity_id: str, other_entity_id: str):
                 "have been read as a fact from the file. Nothing here merges "
                 "anything: a person does that."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def review_register(datasette, actor, register_id: str = "",
@@ -333,6 +409,10 @@ async def reject_register_row(datasette, actor, register_id: str, row_no: int,
                               note: str):
     """Mark one register row as not to be used, with a reason."""
     actor_id = await _actor_id(datasette, actor)
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who: _reg_admin(who))
+    if refusal:
+        return refusal
 
     def run(store):
         return registers_mod.review_row(store, register_id, int(row_no),
@@ -358,6 +438,10 @@ async def record_comparison(datasette, actor, entity_id: str,
                             other_entity_id: str, status: str, rationale: str):
     """Write down what was decided about two pages, and why."""
     actor_id = await _actor_id(datasette, actor)
+    refusal = await _refused(datasette, actor,
+                             _sees_pages(entity_id, other_entity_id))
+    if refusal:
+        return refusal
 
     def run(store):
         return entities_mod.review_resolution(
@@ -385,30 +469,34 @@ async def record_comparison(datasette, actor, entity_id: str,
 
 async def corroboration_for(datasette, actor, entity_id: str):
     """How many independent sources say the same thing about this page."""
-    def run(store):
+    def run(store, viewer, who):
         return {
-            "corroboration": corroboration_mod.for_entity(store, entity_id),
+            "corroboration": corroboration_mod.for_entity(store, entity_id,
+                                                          viewer=viewer),
             "reading": (
                 "Counted in distinct wordings across distinct documents. The "
                 "same sentence in three documents is one source copied twice, "
                 "not three agreeing, and is reported as copied. Corroboration "
                 "never raises a confidence value."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def needs_review(datasette, actor, limit: int = 20):
     """What in the store is currently misleading a reader."""
-    def run(store):
+    def run(store, viewer, who):
+        _admin_only(who, "The lint")
         report = lint_mod.lint(store)
         report["findings"] = report.get("findings", [])[:limit]
         return report
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def passage(datasette, actor, document_id: str, page_no: int):
     """The page somebody is reading, and what already stands on it."""
-    def run(store):
+    def run(store, viewer, who):
+        if not viewer.can_view(document_id):
+            raise PermissionDenied(f"Not permitted to view document {document_id}.")
         found = companion_mod.passage(store, document_id, int(page_no),
                                       status="all")
         return {
@@ -420,7 +508,7 @@ async def passage(datasette, actor, document_id: str, page_no: int):
                 "not an extraction until a person accepts it, so do not report "
                 "one as something the document holds."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 # ---------------------------------------------------------------------------
@@ -466,6 +554,12 @@ _CARD_SCRIPT = (
 async def read_page(datasette, actor, document_id: str, page_no: int):
     """Run the pattern pass over a page and show what it offers."""
     actor_id = await _actor_id(datasette, actor)
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who: (
+            auth.require(store, who, document_id, "view"),
+            orpheus_api._refuse_if_redacted(store, document_id)))
+    if refusal:
+        return refusal
 
     def run(store):
         # The pattern pass only. It cannot offer something the page does not
@@ -504,6 +598,13 @@ async def settle(datasette, actor, context, suggestion_id: str,
                                     "attributed."})
     if decision not in ("record", "dismiss"):
         return json.dumps({"error": "decision must be 'record' or 'dismiss'."})
+    # A suggestion is decided on the document it came from, by somebody who may
+    # edit it -- the rule `/suggestions/<id>/accept` applies.
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who:
+        orpheus_api._suggestion_permission(store, who, suggestion_id))
+    if refusal:
+        return refusal
 
     def load(store):
         return companion_mod.get_suggestion(store, suggestion_id)
@@ -552,6 +653,11 @@ async def record(datasette, actor, context, document_id: str, page_no: int,
     if not actor_id:
         return json.dumps({"error": "No signed-in actor, so nothing can be "
                                     "offered: a decision has to belong to somebody."})
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who:
+        auth.require(store, who, document_id, "edit"))
+    if refusal:
+        return refusal
 
     # Offered before the question is asked, because ask_user re-runs everything
     # above it once answered -- and because an offer nobody accepts is still a
@@ -614,7 +720,8 @@ _SCHEMA = {"type": "object", "properties": {}, "required": []}
 async def review_ontology(datasette, actor, status: str = "proposed",
                           kind: str = ""):
     """What a survey proposed about a corpus nobody has modelled yet."""
-    def run(store):
+    def run(store, viewer, who):
+        _admin_only(who, "The ontology queue")
         rows = ontology_mod.candidates(store, status=status,
                                        kind=kind or None)
         return {
@@ -633,7 +740,7 @@ async def review_ontology(datasette, actor, status: str = "proposed",
                 "accepting an object type fixes the shape of every row that "
                 "will ever be filed under it, and that decision is theirs."),
         }
-    return json.dumps(await _read(datasette, run), default=str)
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
 async def decide_ontology_candidate(datasette, actor, candidate_id: str,
@@ -641,6 +748,11 @@ async def decide_ontology_candidate(datasette, actor, candidate_id: str,
                                     note: str = ""):
     """Record a person's decision about one proposed type, property or link."""
     actor_id = await _actor_id(datasette, actor)
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who:
+        _admin_only(who, "Deciding what the ontology is"))
+    if refusal:
+        return refusal
 
     def run(store):
         return ontology_mod.review_candidate(

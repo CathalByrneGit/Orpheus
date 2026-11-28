@@ -158,6 +158,17 @@ is the first thing a filter hides. The cost is stated: for a non-administrator
 the wiki is sparser, because a page spanning documents that belong to different
 people is visible only to somebody who may see all of them.
 
+**The chat tools are held to the same rule.** They call core functions directly
+and never went through `api.handle`, so none of its checks applied to them: a
+person the API refused could ask the model for the same page, passage or
+neighbourhood. Every tool in `plugins/orpheus_agent.py` now answers for the person
+asking. The reading tools take a `Reader`; the tools that write check the same
+permission the route does (`edit` on the document for `record` and `settle`,
+administrator for the ontology, lint and register rejections). A person who cannot
+be identified is treated as a stranger, not as an operator.
+`GET /ontology/candidates` is administrator-only for the same reason as its
+decisions: every candidate quotes the documents it was proposed from.
+
 Two smaller things that remain, stated rather than hidden:
 
 - `GET /graph/map` and `GET /graph/edges` return a `coverage` block of corpus-wide

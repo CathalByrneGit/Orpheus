@@ -1123,6 +1123,12 @@ def get_ontology_candidates(store, actor, body, **_):
     candidate carries its excerpts, so an uncapped one is a screen nobody can
     read. `?limit=0` for all of them.
     """
+    if not actor.get("is_admin"):
+        # Every candidate carries quotations from the documents it was proposed
+        # from, and every decision about the queue is already administrator-only.
+        raise PermissionDenied(
+            "The ontology queue quotes documents you may not be able to read, "
+            "so it is an administrator view.")
     status = body.get("status", "proposed")
     kind = body.get("kind") or None
     limit = _int(body, "limit", ontology.QUEUE_LIMIT)
