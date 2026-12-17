@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Unlinked mentions{% endblock %}
 {% block content %}
 <p><a href="{{ urls.path('/-/orpheus/wiki') }}">&larr; Wiki</a></p>
@@ -7,7 +7,7 @@
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
 <h1>Mentions with no page</h1>
-<p style="color:#666">
+<p class="muted">
   The machine has grouped what it could. Everything it could not is here, with
   the pages it might belong to &mdash; ranked by the strength of the evidence,
   not by how similar the spelling looks. An exact stated identifier beats a close
@@ -18,7 +18,7 @@
 <div style="border:1px solid #ddd;padding:1em;margin-bottom:1em">
   <p style="margin-top:0">
     <strong>{{ m.name }}</strong>
-    <span style="color:#666">&middot; {{ m.type_id }} &middot;
+    <span class="muted">&middot; {{ m.type_id }} &middot;
       <a href="{{ urls.path('/-/orpheus/document/' + m.document_id) }}">the document</a>
     </span>
   </p>
@@ -36,7 +36,7 @@
           <td><input type="radio" name="entity_id" value="{{ c.entity_id }}"
                      {% if loop.first %}checked{% endif %}></td>
           <td><a href="{{ urls.path('/-/orpheus/wiki/' + c.entity_id) }}">{{ c.canonical_name }}</a></td>
-          <td style="color:#666">{{ c.evidence }}</td>
+          <td class="muted">{{ c.evidence }}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -44,7 +44,7 @@
     <p><button type="submit">Link to the selected page</button></p>
   </form>
   {% else %}
-  <p style="color:#666">No existing page looks like this one.</p>
+  <p class="muted">No existing page looks like this one.</p>
   {% endif %}
 
   <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post">

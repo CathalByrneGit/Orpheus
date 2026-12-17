@@ -1,7 +1,6 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}{{ document.filename if document else "Document" }}{% endblock %}
 {% block content %}
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Documents</a></p>
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
@@ -16,11 +15,11 @@
   Everything read from this document was destroyed, and the file with it. The
   row remains so the record of it does &mdash; and so does its place in the
   audit trail below.<br>
-  <span style="color:#666">{{ document.redaction_note }}</span>
+  <span class="muted">{{ document.redaction_note }}</span>
 </p>
 {% endif %}
 
-<p style="color:#666">
+<p class="muted">
   {{ document.doc_type or "unclassified" }}
   {%- if document.sector %} &middot; {{ document.sector }}{% endif %}
   {%- if document.jurisdiction %} &middot; {{ document.jurisdiction }}{% endif %}
@@ -31,11 +30,10 @@
 <p>
   {% if document.original and document.original.available %}
   <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}">Open the original</a>
-  <span style="color:#666">&mdash; the file as it was uploaded, checked against
+  <span class="muted">&mdash; the file as it was uploaded, checked against
   the hash every excerpt below was measured from
   ({{ '%.0f'|format(document.original.byte_size / 1024) }} KB).</span>
-  <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}?download=1"
-     style="color:#666">Download</a>
+  <a class="muted" href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}?download=1">Download</a>
   {% elif document.original %}
   <span class="message-warning">The original is not available:
   {{ document.original.message }}</span>
@@ -44,14 +42,13 @@
 
 <p>
   <a href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}">Read it with the machine &rarr;</a>
-  <span style="color:#666">&mdash; a page at a time, offering what seems worth
+  <span class="muted">&mdash; a page at a time, offering what seems worth
   recording. Nothing is stored until you say so.</span>
 </p>
 
 {% if document.permissions and document.permissions.delete %}
-<p style="color:#666">
-  <a href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/redact') }}"
-     style="color:#a00">Redact this document</a>
+<p class="muted">
+  <a class="bad" href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/redact') }}">Redact this document</a>
   &mdash; destroy everything read from it and the file itself, keeping the
   record that it was here. You will be shown what goes before anything does.
 </p>
@@ -64,7 +61,7 @@
     The {{ run.tier }} model pass failed, so only what could be found without a
     model is below. Re-running the {{ run.tier }} tier will try the model again;
     nothing here is lost by doing so.<br>
-    <span style="color:#666">{{ run.error }}</span>
+    <span class="muted">{{ run.error }}</span>
   </p>
   {% elif run.status == "failed" %}
   <p class="message-error">The {{ run.tier }} extraction failed: {{ run.error }}</p>
@@ -81,7 +78,7 @@
 {% endif %}
 
 <h2>Extracted facts</h2>
-<p style="color:#666">
+<p class="muted">
   Every row below is a machine reading until a person says otherwise. Confirming
   keeps the value and records that it was checked; amending replaces it and keeps
   the original in the history; rejecting excludes it without deleting it.
@@ -96,7 +93,7 @@
   </p>
 
   {% if i.excerpt %}
-  <blockquote style="color:#444;border-left:3px solid #ccc;padding-left:1em;margin-left:0">
+  <blockquote class="muted" style="border-left:3px solid #ccc;padding-left:1em;margin-left:0">
     {{ i.excerpt }}
     {% if i.page_no %}<br>
     {%- if document.original and document.original.available
@@ -104,10 +101,10 @@
     {# `#page=` is a PDF viewer convention, so it is only offered where it
        means something. A link that silently opened page one would be worse
        than the plain number. #}
-    <a style="color:#888"
+    <a class="faint"
        href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}#page={{ i.page_no }}"
        target="_blank" rel="noopener">page {{ i.page_no }} in the original</a>
-    {%- else %}<span style="color:#888">page {{ i.page_no }}</span>{% endif %}
+    {%- else %}<span class="faint">page {{ i.page_no }}</span>{% endif %}
     {%- endif %}
   </blockquote>
   {% endif %}
@@ -123,7 +120,7 @@
                           "amended_by", "amended_at", "created_at", "naive_key")
               and value is not none %}
         <tr>
-          <th style="text-align:left">{{ key }}</th>
+          <th>{{ key }}</th>
           <td><input type="hidden" name="was_{{ key }}" value="{{ value }}">
               <input type="text" name="change_{{ key }}" value="{{ value }}" style="width:26em"></td>
         </tr>

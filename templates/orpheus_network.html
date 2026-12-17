@@ -1,10 +1,7 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Network{% endblock %}
 {% block content %}
 <p><a href="{{ urls.path('/-/orpheus/map') }}">Draw this as a map &rarr;</a></p>
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Orpheus</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/wiki') }}">Wiki</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/lint') }}">Lint</a></p>
 
 <h1>The corpus as a network</h1>
 
@@ -19,20 +16,20 @@
 
 <table class="rows-and-columns" style="margin-bottom:1.5em">
   <tbody>
-    <tr><th style="text-align:left">Pages</th><td>{{ report.counts.entities }}</td>
-        <td><span style="color:#888">{{ report.counts.connected_entities }} joined to something,
+    <tr><th>Pages</th><td>{{ report.counts.entities }}</td>
+        <td><span class="faint">{{ report.counts.connected_entities }} joined to something,
             {{ report.counts.isolated_entities }} to nothing</span></td></tr>
-    <tr><th style="text-align:left">Relations between pages</th>
+    <tr><th>Relations between pages</th>
         <td>{{ report.counts.canonical_edges }}</td>
-        <td><span style="color:#888">one row per relation, however many documents assert it</span></td></tr>
-    <tr><th style="text-align:left">Islands</th><td>{{ report.counts.components }}</td>
-        <td><span style="color:#888">groups reachable from each other and nothing else</span></td></tr>
+        <td><span class="faint">one row per relation, however many documents assert it</span></td></tr>
+    <tr><th>Islands</th><td>{{ report.counts.components }}</td>
+        <td><span class="faint">groups reachable from each other and nothing else</span></td></tr>
   </tbody>
 </table>
 
 {% if report.communities %}
 {% set clustering = report.communities[0] %}
-<p style="color:#666">
+<p class="muted">
   {{ report.counts.communities }} cluster(s), by
   <strong>{{ clustering.method|replace('_', ' ') }}</strong>
   {%- if clustering.modularity is not none %} &mdash; modularity
@@ -49,7 +46,7 @@
    more, because the total is the finding and the rows are the illustration. #}
 {% macro capped(shown, total, noun) %}
   {%- if report.list_cap and total > shown %}
-  <p style="color:#888;margin:.3em 0 1em">Showing {{ shown }} of {{ total }}
+  <p class="faint" style="margin:.3em 0 1em">Showing {{ shown }} of {{ total }}
     {{ noun }}, most notable first.
     <a href="?list_cap=0{% if exact %}&amp;exact=1{% endif %}">Show all</a>
   </p>
@@ -57,34 +54,34 @@
 {% endmacro %}
 
 <h2>Islands</h2>
-<p style="color:#666">Deterministic &mdash; no seed, no threshold. Two islands
+<p class="muted">Deterministic &mdash; no seed, no threshold. Two islands
 mean the corpus knows about two worlds and has not connected them. That is
 either a fact about the domain or a gap in the linking, and both are worth a
 look.</p>
 {% for island in report.components %}
 <div style="border-left:3px solid #1d4ed8;padding:.6em 1em;margin-bottom:.5em;background:#fafafa">
   <p style="margin:0"><strong>{{ island.label }}</strong>
-    <span style="color:#666">&middot; {{ island.n_entities }} page(s)
+    <span class="muted">&middot; {{ island.n_entities }} page(s)
     &middot; {% for type, n in island.entity_types.items() %}{{ n }} {{ type }}{% if not loop.last %}, {% endif %}{% endfor %}</span></p>
   <p style="margin:.3em 0 0">
     {% for top in island.top_entities %}
-    <a href="{{ urls.path('/-/orpheus/wiki/' + top.entity_id) }}">{{ top.name }}</a><span style="color:#888">({{ top.degree }})</span>{% if not loop.last %} &middot; {% endif %}
+    <a href="{{ urls.path('/-/orpheus/wiki/' + top.entity_id) }}">{{ top.name }}</a><span class="faint">({{ top.degree }})</span>{% if not loop.last %} &middot; {% endif %}
     {% endfor %}
   </p>
 </div>
 {% endfor %}
 {{ capped(report.components | length, report.counts.components, "island(s)") }}
-{% if not report.components %}<p style="color:#666">No page is related to any other yet.</p>{% endif %}
+{% if not report.components %}<p class="muted">No page is related to any other yet.</p>{% endif %}
 
 {% if report.articulation_points %}
 <h2>Pages holding the graph together</h2>
-<p style="color:#666">Remove one of these and the graph splits in two.
+<p class="muted">Remove one of these and the graph splits in two.
 Deterministic, and worth knowing before it turns out one of them rests on a
 single unconfirmed link.</p>
 <ul>
   {% for point in report.articulation_points %}
   <li><a href="{{ urls.path('/-/orpheus/wiki/' + point.entity_id) }}">{{ point.name }}</a>
-      <span style="color:#666">&middot; {{ point.type_id }} &middot; {{ point.degree }} link(s)</span></li>
+      <span class="muted">&middot; {{ point.type_id }} &middot; {{ point.degree }} link(s)</span></li>
   {% endfor %}
 </ul>
 {{ capped(report.articulation_points | length, report.counts.articulation_points, "page(s)") }}
@@ -92,7 +89,7 @@ single unconfirmed link.</p>
 
 {% if report.disconnected_pairs %}
 <h2>Clusters that never touch</h2>
-<p style="color:#666">Two clusters with no relation between them &mdash; things
+<p class="muted">Two clusters with no relation between them &mdash; things
 the corpus knows about separately and has never connected. A question to ask,
 not a gap to fill in silently. <em>Heuristic:</em> the clustering is seeded and
 reproducible, but it is one defensible partition among several
@@ -107,7 +104,7 @@ reproducible, but it is one defensible partition among several
 {% endif %}
 
 <h2>How two pages are connected</h2>
-<p style="color:#666">A chain is only as good as its weakest link. One running
+<p class="muted">A chain is only as good as its weakest link. One running
 through a relation nobody has checked is not the same finding as one vouched for
 end to end, and this says which.</p>
 <form method="get" style="margin-bottom:1em">
@@ -119,7 +116,7 @@ end to end, and this says which.</p>
 </form>
 
 {% if paths %}
-<p style="color:#666">{{ paths.note }}</p>
+<p class="muted">{{ paths.note }}</p>
 {% for path in paths.paths %}
 <div style="border-left:3px solid {% if path.confirmed_throughout %}#166534{% else %}#b45309{% endif %};padding:.6em 1em;margin-bottom:.6em;background:#fafafa">
   <p style="margin:0">
@@ -127,12 +124,12 @@ end to end, and this says which.</p>
     <a href="{{ urls.path('/-/orpheus/wiki/' + node.entity_id) }}">{{ node.name }}</a>{% if not loop.last %} &rarr; {% endif %}
     {% endfor %}
   </p>
-  <p style="margin:.3em 0 0;color:#666">
+  <p class="muted" style="margin:.3em 0 0">
     {% if path.confirmed_throughout %}every hop confirmed
-    {% else %}<span style="color:#b45309">passes through a link nobody has
+    {% else %}<span class="warn">passes through a link nobody has
     checked</span>{% endif %}
   </p>
-  <ul style="margin:.35em 0 0;color:#666">
+  <ul class="muted" style="margin:.35em 0 0">
     {% for hop in path.hops %}
     <li>{{ hop.from_name }} <em>{{ (hop.link_type_id or '?')|replace('_', ' ') }}</em>
         {{ hop.to_name }} &middot; {{ hop.n_documents }} document(s),
@@ -145,7 +142,7 @@ end to end, and this says which.</p>
 
 {% if report.most_between %}
 <h2>Sits on the most paths between others</h2>
-<p style="color:#666">{{ report.centrality_note }} A different question from the
+<p class="muted">{{ report.centrality_note }} A different question from the
 table below: an intermediary with three links can matter more than a buyer with
 twenty.</p>
 <table class="rows-and-columns">
@@ -162,7 +159,7 @@ twenty.</p>
   </tbody>
 </table>
 {% if report.centrality_method == 'betweenness_sampled' %}
-<p style="color:#888">
+<p class="faint">
   Estimated from a sample of sources, because the exact answer is the only
   computation on this page that does not finish in about a second on a corpus
   of this size &mdash; on 3,000 pages it takes 51 seconds against 1.3 for
@@ -172,7 +169,7 @@ twenty.</p>
 </p>
 {% endif %}
 {% elif report.centrality_method == 'degree_only' %}
-<p style="color:#666">{{ report.centrality_note }}</p>
+<p class="muted">{{ report.centrality_note }}</p>
 {% endif %}
 
 {% if report.most_connected %}
@@ -193,7 +190,7 @@ twenty.</p>
 
 {% if report.isolates %}
 <h2>Related to nothing</h2>
-<p style="color:#666">Not necessarily a problem &mdash; a page can be a
+<p class="muted">Not necessarily a problem &mdash; a page can be a
 well-cited fact that no clause relates to anything. It is a problem when there
 are many, which usually means relations were never extracted rather than that
 the corpus has none.</p>
@@ -203,5 +200,5 @@ the corpus has none.</p>
 {{ capped(report.isolates | length, report.counts.isolated_entities, "page(s)") }}
 {% endif %}
 
-<p style="color:#666;margin-top:2em">{{ report.note }}</p>
+<p class="muted" style="margin-top:2em">{{ report.note }}</p>
 {% endblock %}

@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Review queue{% endblock %}
 {% block content %}
 {#
@@ -11,15 +11,13 @@
   The keys are deliberately not a hidden feature: a queue whose speed depends
   on shortcuts nobody knows about is a queue nobody gets through quickly.
 #}
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Orpheus</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/lint') }}">Lint</a></p>
 
 <h1>Review queue</h1>
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 
 <p class="message-info" style="margin-bottom:1em">{{ queue.headline }}</p>
-{% if queue.withheld_note %}<p style="color:#666">{{ queue.withheld_note }}</p>{% endif %}
+{% if queue.withheld_note %}<p class="muted">{{ queue.withheld_note }}</p>{% endif %}
 
 <style>
   .rq-card { border:1px solid #ddd; border-radius:6px; padding:1.25em 1.5em;

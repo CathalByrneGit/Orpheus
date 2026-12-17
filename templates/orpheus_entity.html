@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}{{ entity.canonical_name }}{% endblock %}
 {% block content %}
 <p><a href="{{ urls.path('/-/orpheus/wiki') }}">&larr; Wiki</a></p>
@@ -8,7 +8,7 @@
 
 <h1>{{ entity.canonical_name }}</h1>
 <p><a href="{{ urls.path('/-/orpheus/map') }}?entity={{ entity.entity_id }}&depth=2">See this page in the map &rarr;</a></p>
-<p style="color:#666">
+<p class="muted">
   {{ entity.type_id }} &middot; {{ entity.status }} &middot;
   {{ page.counts.documents }} document(s) &middot;
   {{ page.counts.confirmed_links }} of {{ page.counts.mentions }} source(s) confirmed
@@ -16,7 +16,7 @@
 </p>
 
 {% if page.caveat %}
-<p class="message-warning" style="border-left:3px solid #d90;padding-left:1em;color:#666">
+<p class="message-warning muted" style="border-left:3px solid #d90;padding-left:1em">
   {{ page.caveat }}
 </p>
 {% endif %}
@@ -44,19 +44,19 @@
 <div style="border-left:3px solid #b45309;background:#fffbeb;padding:1em;margin-bottom:.75em">
   <p style="margin-top:0">
     <strong>{{ t.summary }}</strong><br>
-    <span style="color:#666">{{ t.kind|replace('_', ' ') }}
+    <span class="muted">{{ t.kind|replace('_', ' ') }}
       &middot; {% if t.status == 'accepted' %}checked, and it stands{% else %}not yet checked{% endif %}
       {%- if t.property_id %} &middot; {{ t.property_id }}{% endif %}</span>
   </p>
   {% for side in t.sides %}
-  <blockquote style="color:#444;border-left:3px solid #ddd;padding-left:1em;margin:.5em 0">
+  <blockquote class="muted" style="border-left:3px solid #ddd;padding-left:1em;margin:.5em 0">
     {% if side.position %}<strong>{{ side.position }}</strong> &mdash; {% endif %}
     <a href="{{ urls.path('/-/orpheus/document/' + side.document_id) }}">{{ side.filename }}</a>
     {% if side.page_no %}page {{ side.page_no }}{% endif %}
     {% if side.excerpt %}<br>{{ side.excerpt }}{% endif %}
   </blockquote>
   {% endfor %}
-  {% if t.resolution %}<p style="color:#666">{{ t.resolution }}</p>{% endif %}
+  {% if t.resolution %}<p class="muted">{{ t.resolution }}</p>{% endif %}
   <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="entity_id" value="{{ entity.entity_id }}">
@@ -70,7 +70,7 @@
   </form>
 </div>
 {% endfor %}
-<p style="color:#666"><em>Real, and it stands</em> is a finished piece of review,
+<p class="muted"><em>Real, and it stands</em> is a finished piece of review,
 not an outstanding task. Most of these are a company that moved or a fee that
 changed, and both documents were right when they were written.</p>
 {% endif %}
@@ -80,7 +80,7 @@ changed, and both documents were right when they were written.</p>
   <input type="hidden" name="entity_id" value="{{ entity.entity_id }}">
   <input type="hidden" name="action" value="find_conflicts">
   <button type="submit">Check this page for conflicts</button>
-  <span style="color:#666">compares the confirmed sources below, property by property</span>
+  <span class="muted">compares the confirmed sources below, property by property</span>
 </form>
 
 <h2>What the documents say</h2>
@@ -91,13 +91,13 @@ changed, and both documents were right when they were written.</p>
   {% for prop, values in page.properties.items() %}
     {% for v in values %}
     <tr{% if prop in page.contested_properties %} style="background:#fffbeb"{% endif %}>
-      <th style="text-align:left">{% if loop.first %}{{ prop }}
+      <th>{% if loop.first %}{{ prop }}
         {%- if prop in page.contested_properties %}
-        <br><span style="color:#b45309;font-weight:normal">in conflict</span>
+        <br><span class="warn" style="font-weight:normal">in conflict</span>
         {%- elif prop in page.corroborated_properties %}
-        <br><span style="color:#166534;font-weight:normal">sources agree</span>
+        <br><span class="good" style="font-weight:normal">sources agree</span>
         {%- elif prop in page.copied_properties %}
-        <br><span style="color:#666;font-weight:normal">copied text</span>
+        <br><span class="muted" style="font-weight:normal">copied text</span>
         {%- endif %}{% endif %}</th>
       <td>{{ v.value }}</td>
       <td>{{ v.mentions|length }} mention(s){% if v.n_confirmed %},
@@ -107,14 +107,14 @@ changed, and both documents were right when they were written.</p>
   {% endfor %}
   </tbody>
 </table>
-<p style="color:#666">Where two documents disagree, both are shown. Often both
+<p class="muted">Where two documents disagree, both are shown. Often both
 were true when each was written, and the disagreement is the interesting part.</p>
 
 {# Agreement is evidence, but only when it is several sources rather than one
    sentence copied about. The two are counted separately and never merged. #}
 {% if page.corroboration.properties %}
 <details style="margin:.5em 0 1em">
-  <summary style="cursor:pointer">How many documents say each of these</summary>
+  <summary class="click">How many documents say each of these</summary>
   <table class="rows-and-columns" style="margin-top:.5em">
     <thead><tr><th>Property</th><th>Value</th><th>Documents</th><th>Wordings</th><th></th></tr></thead>
     <tbody>
@@ -125,20 +125,20 @@ were true when each was written, and the disagreement is the interesting part.</
         <td>{{ claim.n_documents }}</td>
         <td>{{ claim.n_wordings }}</td>
         <td>{% if claim.independent %}
-              <span style="color:#166534">independent agreement</span>
+              <span class="good">independent agreement</span>
             {% else %}
-              <span style="color:#666">one wording repeated &mdash; a citation
+              <span class="muted">one wording repeated &mdash; a citation
               chain, not corroboration</span>
             {% endif %}
             {%- if claim.n_other_values %}
-            <br><span style="color:#b45309">{{ claim.n_other_values }} other
+            <br><span class="warn">{{ claim.n_other_values }} other
             value(s) recorded for this property</span>
             {%- endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  <p style="color:#666">Counted in distinct wordings across distinct documents.
+  <p class="muted">Counted in distinct wordings across distinct documents.
   None of this changes a confidence value &mdash; confidence says how sure one
   extraction is, this says how many independent sources there are.</p>
 </details>
@@ -153,19 +153,19 @@ were true when each was written, and the disagreement is the interesting part.</
     <tr>
       <td>
         <a href="{{ urls.path('/-/orpheus/wiki/' + rel.from_entity_id) }}">{{ rel.from_name }}</a>
-        <span style="color:#666">{{ rel.link_type_id|replace('_', ' ') }}</span>
+        <span class="muted">{{ rel.link_type_id|replace('_', ' ') }}</span>
         <a href="{{ urls.path('/-/orpheus/wiki/' + rel.to_entity_id) }}">{{ rel.to_name }}</a>
       </td>
       <td>{{ rel.n_documents }}</td>
       <td>{{ rel.n_wordings }}{% if not rel.independent %}
-          <span style="color:#666">&mdash; copied</span>{% endif %}</td>
+          <span class="muted">&mdash; copied</span>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 {% endif %}
 {% else %}
-<p style="color:#666">Nothing yet.</p>
+<p class="muted">Nothing yet.</p>
 {% endif %}
 
 <h2>Sources</h2>
@@ -176,15 +176,15 @@ were true when each was written, and the disagreement is the interesting part.</
     {% if m.evidence and m.evidence.page_no %}&middot; page {{ m.evidence.page_no }}{% endif %}
     &middot; linked on {{ m.link.basis }}
     {%- if m.evidence and not m.evidence.alignment %}
-    &middot; <span style="color:#a00">quotation not found in the document</span>
+    &middot; <span class="bad">quotation not found in the document</span>
     {% endif %}
     {%- for t in m.tensions %}
-    <br><span style="color:#b45309">disagrees with another source
+    <br><span class="warn">disagrees with another source
       {%- if t.property_id %} about {{ t.property_id }}{% endif %}</span>
     {%- endfor %}
   </p>
   {% if m.evidence and m.evidence.excerpt %}
-  <blockquote style="color:#444;border-left:3px solid #ccc;padding-left:1em;margin:.5em 0">
+  <blockquote class="muted" style="border-left:3px solid #ccc;padding-left:1em;margin:.5em 0">
     {{ m.evidence.excerpt }}
   </blockquote>
   {% endif %}
@@ -202,11 +202,11 @@ were true when each was written, and the disagreement is the interesting part.</
 {% endmacro %}
 
 {% for m in confirmed %}{{ source(m, True) }}{% endfor %}
-{% if not confirmed %}<p style="color:#666">None confirmed yet.</p>{% endif %}
+{% if not confirmed %}<p class="muted">None confirmed yet.</p>{% endif %}
 
 {% if proposed %}
 <details style="margin-top:1em">
-  <summary style="cursor:pointer"><strong>{{ proposed|length }} proposed source(s)</strong>
+  <summary class="click"><strong>{{ proposed|length }} proposed source(s)</strong>
     &mdash; suggested by the machine, not yet checked</summary>
   <div style="margin-top:1em">
     {% for m in proposed %}{{ source(m, False) }}{% endfor %}
@@ -244,7 +244,7 @@ were true when each was written, and the disagreement is the interesting part.</
     </label>
     <button type="submit">Merge</button>
   </p>
-  <p style="color:#666">The merged page keeps its row and points here, so a link
+  <p class="muted">The merged page keeps its row and points here, so a link
   made before the merge still resolves. Splitting is the reverse and is two
   steps on purpose: unlink what belongs elsewhere, then make its page.</p>
 </form>

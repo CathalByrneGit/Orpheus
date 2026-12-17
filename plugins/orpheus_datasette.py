@@ -255,6 +255,7 @@ async def _call(datasette, request, method: str, path: str,
 @hookimpl
 def register_routes():
     return [
+        (r"^/(?P<format>)$", home),
         (r"^/-/orpheus$", index_page),
         (r"^/-/orpheus/upload$", upload),
         (r"^/-/orpheus/ref/(?P<ref>[^/]+)$", ref_permalink),
@@ -1404,6 +1405,19 @@ def _redirect(datasette, path: str, **params) -> Response:
         return Response.redirect(datasette.urls.path(path))
     separator = "&" if "?" in path else "?"
     return Response.redirect(datasette.urls.path(path) + separator + query)
+
+
+async def home(datasette, request, send):
+    """Someone signed in lands on their documents, not on a list of tables.
+
+    Datasette's own homepage is still at `/-/` (the "Data" link), and still
+    answers here for anyone signed out or searching.
+    """
+    if request.actor and request.method == "GET" and not request.query_string:
+        return _redirect(datasette, "/-/orpheus")
+    from datasette.views.index import IndexView
+
+    return await IndexView.as_view(datasette)(request, send)
 
 
 async def index_page(datasette, request):

@@ -1,6 +1,6 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}The corpus as a map{% endblock %}
-{% block extra_head %}
+{% block extra_head %}{{ super() }}
 {% for href in bundle.css %}
 <link rel="stylesheet" href="{{ urls.path('/-/orpheus/static/') }}{{ href }}">
 {% endfor %}

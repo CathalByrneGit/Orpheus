@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{# The app shell. Every Orpheus page extends this and fills `content`. #}
+{% block body_class %}orph{% endblock %}
+{% block extra_head %}<style>{% include "orpheus_style.css" %}</style>{% endblock %}
+{% block nav %}
+{%- set here = request.path if request else "" -%}
+{%- macro item(path, label, match=None, exact=False) -%}
+  {%- set target = urls.path(path) -%}
+  {%- set prefix = urls.path(match or path) -%}
+  <a href="{{ target }}"{% if (here == prefix if exact else here.startswith(prefix)) %} aria-current="page"{% endif %}>{{ label }}</a>
+{%- endmacro -%}
+<div class="o-bar">
+  <a class="o-mark" href="{{ urls.path('/-/orpheus') }}">Orpheus</a>
+  <div class="o-nav">
+    <a href="{{ urls.path('/-/orpheus') }}"{% if here == urls.path('/-/orpheus') or '/orpheus/document/' in here or '/orpheus/read/' in here %} aria-current="page"{% endif %}>Documents</a>
+    {{ item('/-/orpheus/review/queue', 'Review', '/-/orpheus/review') }}
+    {{ item('/-/orpheus/wiki', 'Wiki') }}
+    {{ item('/-/orpheus/calendar', 'Calendar') }}
+    <details class="o-more">
+      <summary>More</summary>
+      <div>
+        {{ item('/-/orpheus/network', 'Network') }}
+        {{ item('/-/orpheus/map', 'Map') }}
+        {{ item('/-/orpheus/questions', 'Questions') }}
+        {{ item('/-/orpheus/lint', 'Lint') }}
+        {{ item('/-/orpheus/ontology', 'Ontology') }}
+        {{ item('/-/orpheus/registers', 'Registers') }}
+        <a href="{{ urls.path('/-/') }}">Data (Datasette)</a>
+      </div>
+    </details>
+  </div>
+  {% include "_app_menu.html" ignore missing %}
+</div>
+{% endblock %}
