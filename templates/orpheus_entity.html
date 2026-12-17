@@ -16,9 +16,9 @@
 </p>
 
 {% if page.caveat %}
-<p class="message-warning muted" style="border-left:3px solid #d90;padding-left:1em">
-  {{ page.caveat }}
-</p>
+<details class="why"><summary>Sources were matched by name. Check before relying on this page.</summary>
+<p>{{ page.caveat }}</p>
+</details>
 {% endif %}
 
 {# The one part of the page that is not from a document, kept visibly apart. #}
@@ -70,9 +70,11 @@
   </form>
 </div>
 {% endfor %}
-<p class="muted"><em>Real, and it stands</em> is a finished piece of review,
+<details class="why"><summary>What do these buttons do?</summary>
+<p><em>Real, and it stands</em> is a finished piece of review,
 not an outstanding task. Most of these are a company that moved or a fee that
 changed, and both documents were right when they were written.</p>
+</details>
 {% endif %}
 
 <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post" style="margin-bottom:1em">
@@ -107,8 +109,7 @@ changed, and both documents were right when they were written.</p>
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">Where two documents disagree, both are shown. Often both
-were true when each was written, and the disagreement is the interesting part.</p>
+
 
 {# Agreement is evidence, but only when it is several sources rather than one
    sentence copied about. The two are counted separately and never merged. #}
@@ -138,9 +139,11 @@ were true when each was written, and the disagreement is the interesting part.</
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted">Counted in distinct wordings across distinct documents.
+  <details class="why"><summary>How is this counted?</summary>
+<p>Counted in distinct wordings across distinct documents.
   None of this changes a confidence value &mdash; confidence says how sure one
   extraction is, this says how many independent sources there are.</p>
+</details>
 </details>
 {% endif %}
 
@@ -244,9 +247,11 @@ were true when each was written, and the disagreement is the interesting part.</
     </label>
     <button type="submit">Merge</button>
   </p>
-  <p class="muted">The merged page keeps its row and points here, so a link
+  <details class="why"><summary>What happens when I merge?</summary>
+<p>The merged page keeps its row and points here, so a link
   made before the merge still resolves. Splitting is the reverse and is two
   steps on purpose: unlink what belongs elsewhere, then make its page.</p>
+</details>
 </form>
 {% endif %}
 {% endblock %}

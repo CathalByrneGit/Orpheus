@@ -56,12 +56,12 @@
     {# implementation of them here. What this page adds is the one thing   #}
     {# that view cannot know: which document and page you are looking at.  #}
     {# ------------------------------------------------------------------ #}
-      <p class="muted">
-        The chat is told which document and page you are on, and answers through
+      <details class="why"><summary>How does the chat work?</summary>
+<p>The chat is told which document and page you are on, and answers through
         the Orpheus tools, so what comes back carries its source and whether
         anybody has checked it. It can record something extraction missed, and
-        will ask you before it does.
-      </p>
+        will ask you before it does.</p>
+</details>
 
       <form id="orpheus-ask" style="display:flex;gap:.5em;flex-wrap:wrap">
         <input id="orpheus-ask-text" type="text" style="flex:1 1 26em;min-width:16em"
@@ -171,9 +171,11 @@
     {% if agent_available %}
     <h2 style="margin-top:1.5em;border-top:1px solid #ddd;padding-top:1em">
       Outstanding on this page</h2>
-    <p class="muted" style="margin-top:0">Offers nobody has settled — from the
+    <details class="why"><summary>Why?</summary>
+<p>Offers nobody has settled — from the
     pattern pass or from the chat, which now share one queue. They keep across
     sessions, so they are here rather than only in a conversation.</p>
+</details>
     {% endif %}
     <div id="panel-record">
         {% if not agent_available %}<h2>Worth recording?</h2>{% endif %}
@@ -200,15 +202,19 @@
             <input type="checkbox" name="with_context" value="1">
             with the rest of the document behind it
           </label>
-          <p class="muted" style="margin:.4em 0 0">The pattern pass cannot offer
+          <details class="why"><summary>Does this send anything off-site?</summary>
+<p>The pattern pass cannot offer
           something the page does not contain, so it needs no opt-in and sends
           nothing anywhere. A model does, and goes through the same gate as any
           other model call.</p>
-          <p class="muted" style="margin:.2em 0 0">Context lets a model read a
+</details>
+          <details class="why"><summary>What does the surrounding document add?</summary>
+<p>Context lets a model read a
           clause in the light of a definition on an earlier page. It sends
           several pages instead of one, charged to the same budget, and it does
           not widen what may be reported: an offer quoting the background is
           discarded rather than filed under this page.</p>
+</details>
         </form>
 
         {% if page.suggestions %}
@@ -246,9 +252,7 @@
         </div>
         {% endfor %}
         {% elif page.has_been_read %}
-        <p class="muted">Nothing outstanding on this page. That is a finding
-        too &mdash; the page was read and held nothing worth recording, which is not
-        the same as nobody having opened it.</p>
+        <p class="muted">Nothing worth recording on this page.</p>
         {% endif %}
 
         {% if decided %}
@@ -269,10 +273,5 @@
 </div>
 
 
-<p class="muted" style="margin-top:1.5em">
-  Nothing on the right is in the store until you record it. What you record
-  arrives as a confirmed fact with this page and this excerpt behind it; what
-  you dismiss is kept, because it is the only evidence there is about whether
-  these suggestions are worth reading.
-</p>
+<p class="muted">Nothing is stored until you record it.</p>
 {% endblock %}

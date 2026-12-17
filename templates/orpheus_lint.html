@@ -4,12 +4,12 @@
 
 <h1>Where this store misleads a reader</h1>
 
-<p class="muted">
-  Not a health check. The quality report asks whether the confidence rubric ranks
+<details class="why"><summary>What is this?</summary>
+<p>Not a health check. The quality report asks whether the confidence rubric ranks
   reliability; this asks where the store is asserting something it should not.
   Every finding names a row you can open &mdash; a report of general observations
-  is one nobody acts on.
-</p>
+  is one nobody acts on.</p>
+</details>
 
 <p class="{% if report.counts.high %}message-error{% else %}message-info{% endif %}">
   {{ report.headline }}
@@ -55,9 +55,6 @@
 {% endfor %}
 
 {% if not report.findings %}
-<p class="muted">Nothing located. Read the line above before treating that
-as an all-clear &mdash; these checks find contradictions, uncited claims and
-gaps, and none of them can find a claim that is wrong in a way every source
-agrees on.</p>
+<p class="muted">Nothing found. That is not an all-clear: a claim that every source gets wrong would pass these checks.</p>
 {% endif %}
 {% endblock %}

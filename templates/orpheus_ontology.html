@@ -6,15 +6,16 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="message-info" style="border-left:3px solid #1d4ed8">
-  <strong>The machine proposes; you decide.</strong> A survey is good at
+<p class="muted">The machine proposes types and fields. You decide which to keep.</p>
+<details class="why"><summary>Why?</summary>
+<p><strong>The machine proposes; you decide.</strong> A survey is good at
   noticing that the same kind of thing keeps appearing and that it keeps
   carrying the same handful of attributes. It is bad at what follows &mdash;
   whether two of these are one type with a role, whether a property should have
   been a type of its own. Those are the commitments that make an ontology
   yours, and accepting an object type fixes the shape of every row that will
-  ever be filed under it.
-</p>
+  ever be filed under it.</p>
+</details>
 
 {% if reading %}<p class="muted">{{ reading }}</p>{% endif %}
 

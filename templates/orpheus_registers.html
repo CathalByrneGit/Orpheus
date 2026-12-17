@@ -6,13 +6,14 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="message-info" style="border-left:3px solid #1d4ed8">
-  <strong>A register is not a document and its rows never become facts.</strong>
+<p class="muted">Reference data for matching organisations. These rows never become facts.</p>
+<details class="why"><summary>Why?</summary>
+<p><strong>A register is not a document and its rows never become facts.</strong>
   Everything else here was read out of a document and carries a page and an
   excerpt; a row in a companies register has neither. These rows feed one
   thing: the evidence somebody weighs when deciding whether two pages are the
-  same organisation. {{ reading }}
-</p>
+  same organisation. {{ reading }}</p>
+</details>
 
 <table style="width:100%;border-collapse:collapse">
   <tr style="border-bottom:1px solid #ddd">
@@ -82,13 +83,13 @@
   <button type="submit">Expose</button>
   <input type="text" name="note" placeholder="why (optional)" style="width:16em">
 </form>
-<p class="muted" style="margin-top:.4em">
-  The column is computed from <code>values_json</code> when it is read, so
+<details class="why"><summary>How do columns work?</summary>
+<p>The column is computed from <code>values_json</code> when it is read, so
   nothing is copied and hiding one loses nothing. Case-sensitive: it must match
   the register's own column name. Give it another name with <em>as</em> when the
   key is called something <code>register_rows</code> already uses &mdash;
-  <code>status</code> is the common one, because that is the row's review state.
-</p>
+  <code>status</code> is the common one, because that is the row's review state.</p>
+</details>
 {% endif %}
 
 {% if register %}
@@ -96,12 +97,13 @@
 <h2>{{ register.name }} <span class="faint" style="font-weight:normal">&mdash; {{ register.status }}</span></h2>
 
 {% if register.status != 'active' %}
-<p class="message-info" style="border-left:3px solid #b45309">
-  Staged means present, readable and <strong>not evidence</strong>. Look for
+<p class="muted">Staged: not used as evidence until you promote it.</p>
+<details class="why"><summary>Why?</summary>
+<p>Staged means present, readable and <strong>not evidence</strong>. Look for
   rows that would match the wrong thing &mdash; a blank or boilerplate name, an
   identifier in the name column, a header read as data &mdash; and reject them
-  before promoting.
-</p>
+  before promoting.</p>
+</details>
 {% endif %}
 
 {% if exposed %}

@@ -6,11 +6,11 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="muted">
-  A page here is a <em>projection</em> of the documents behind it, not a place to
+<details class="why"><summary>How this works</summary>
+<p>A page here is a <em>projection</em> of the documents behind it, not a place to
   write things down. Every line on one points at a document, a page and an
-  excerpt &mdash; so a claim with nothing behind it cannot be written.
-</p>
+  excerpt &mdash; so a claim with nothing behind it cannot be written.</p>
+</details>
 
 <h2>What needs doing</h2>
 <table class="rows-and-columns">
@@ -46,9 +46,11 @@
 
 {% if contested %}
 <h3>Pages where the documents disagree</h3>
-<p class="muted">Two sources saying different things about one page. Often
+<details class="why"><summary>Why?</summary>
+<p>Two sources saying different things about one page. Often
 both were right when they were written &mdash; a company that moved, a fee that
 changed &mdash; which is why these are shown rather than resolved.</p>
+</details>
 <ul>
   {% for e in contested %}
   <li>
@@ -61,9 +63,11 @@ changed &mdash; which is why these are shown rather than resolved.</p>
 
 {% if duplicates %}
 <h3>Possible duplicates</h3>
-<p class="muted">Pages are grouped on exact keys, so a name that normalises
+<details class="why"><summary>Why?</summary>
+<p>Pages are grouped on exact keys, so a name that normalises
 two ways becomes two pages &mdash; and the queue goes quiet, because every
 mention has a home. These are candidates only.</p>
+</details>
 {% for pair in duplicates %}
 <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post" style="margin-bottom:.5em">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
@@ -84,8 +88,7 @@ mention has a home. These are candidates only.</p>
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
   <input type="hidden" name="action" value="propose">
   <button type="submit">Propose pages from unlinked mentions</button>
-  <span class="muted">&nbsp;Groups on stated identifiers first, then on
-  normalised names. Everything it makes is unconfirmed.</span>
+  
 </form>
 
 <h2>Pages</h2>

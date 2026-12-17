@@ -54,10 +54,12 @@
 {% endmacro %}
 
 <h2>Islands</h2>
-<p class="muted">Deterministic &mdash; no seed, no threshold. Two islands
+<details class="why"><summary>What is an island?</summary>
+<p>Deterministic &mdash; no seed, no threshold. Two islands
 mean the corpus knows about two worlds and has not connected them. That is
 either a fact about the domain or a gap in the linking, and both are worth a
 look.</p>
+</details>
 {% for island in report.components %}
 <div style="border-left:3px solid #1d4ed8;padding:.6em 1em;margin-bottom:.5em;background:#fafafa">
   <p style="margin:0"><strong>{{ island.label }}</strong>
@@ -75,9 +77,11 @@ look.</p>
 
 {% if report.articulation_points %}
 <h2>Pages holding the graph together</h2>
-<p class="muted">Remove one of these and the graph splits in two.
+<details class="why"><summary>Why?</summary>
+<p>Remove one of these and the graph splits in two.
 Deterministic, and worth knowing before it turns out one of them rests on a
 single unconfirmed link.</p>
+</details>
 <ul>
   {% for point in report.articulation_points %}
   <li><a href="{{ urls.path('/-/orpheus/wiki/' + point.entity_id) }}">{{ point.name }}</a>
@@ -89,11 +93,13 @@ single unconfirmed link.</p>
 
 {% if report.disconnected_pairs %}
 <h2>Clusters that never touch</h2>
-<p class="muted">Two clusters with no relation between them &mdash; things
+<details class="why"><summary>What is this? (heuristic)</summary>
+<p>Two clusters with no relation between them &mdash; things
 the corpus knows about separately and has never connected. A question to ask,
 not a gap to fill in silently. <em>Heuristic:</em> the clustering is seeded and
 reproducible, but it is one defensible partition among several
 .</p>
+</details>
 <ul>
   {% for pair in report.disconnected_pairs %}
   <li>{{ pair.labels[0] }} &nbsp;&harr;&nbsp; {{ pair.labels[1] }}</li>
@@ -104,9 +110,11 @@ reproducible, but it is one defensible partition among several
 {% endif %}
 
 <h2>How two pages are connected</h2>
-<p class="muted">A chain is only as good as its weakest link. One running
+<details class="why"><summary>Why?</summary>
+<p>A chain is only as good as its weakest link. One running
 through a relation nobody has checked is not the same finding as one vouched for
 end to end, and this says which.</p>
+</details>
 <form method="get" style="margin-bottom:1em">
   <label>from <input type="text" name="from" value="{{ path_from or '' }}"
          placeholder="ent_…" style="width:16em"></label>
@@ -159,14 +167,14 @@ twenty.</p>
   </tbody>
 </table>
 {% if report.centrality_method == 'betweenness_sampled' %}
-<p class="faint">
-  Estimated from a sample of sources, because the exact answer is the only
+<details class="why"><summary>Estimated from a sample</summary>
+<p>Estimated from a sample of sources, because the exact answer is the only
   computation on this page that does not finish in about a second on a corpus
   of this size &mdash; on 3,000 pages it takes 51 seconds against 1.3 for
   everything else here combined. The ranking is stable; the values are
   approximate.
-  <a href="?exact=1{% if not report.list_cap %}&amp;list_cap=0{% endif %}">Compute it exactly</a>
-</p>
+  <a href="?exact=1{% if not report.list_cap %}&amp;list_cap=0{% endif %}">Compute it exactly</a></p>
+</details>
 {% endif %}
 {% elif report.centrality_method == 'degree_only' %}
 <p class="muted">{{ report.centrality_note }}</p>
@@ -190,10 +198,12 @@ twenty.</p>
 
 {% if report.isolates %}
 <h2>Related to nothing</h2>
-<p class="muted">Not necessarily a problem &mdash; a page can be a
+<details class="why"><summary>Is this a problem?</summary>
+<p>Not necessarily a problem &mdash; a page can be a
 well-cited fact that no clause relates to anything. It is a problem when there
 are many, which usually means relations were never extracted rather than that
 the corpus has none.</p>
+</details>
 <p>{% for node in report.isolates %}
    <a href="{{ urls.path('/-/orpheus/wiki/' + node.entity_id) }}">{{ node.name }}</a>{% if not loop.last %} &middot; {% endif %}
    {% endfor %}</p>

@@ -7,12 +7,7 @@
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
 <h1>Mentions with no page</h1>
-<p class="muted">
-  The machine has grouped what it could. Everything it could not is here, with
-  the pages it might belong to &mdash; ranked by the strength of the evidence,
-  not by how similar the spelling looks. An exact stated identifier beats a close
-  name, always.
-</p>
+<p class="muted">Mentions that could not be matched to a page automatically.</p>
 
 {% for m in mentions %}
 <div style="border:1px solid #ddd;padding:1em;margin-bottom:1em">

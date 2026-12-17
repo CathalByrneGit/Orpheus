@@ -6,13 +6,14 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="message-info" style="border-left:3px solid #1d4ed8">
-  <strong>None of this is a finding.</strong> A shared subcontractor is usually a
+<p class="muted">These are questions to look into, not findings.</p>
+<details class="why"><summary>Why?</summary>
+<p><strong>None of this is a finding.</strong> A shared subcontractor is usually a
   small market or a specialist everybody uses. What the corpus can honestly say
   is that two parties are closer than they look, here is the chain, and here is
   how much of it anybody has checked. Saying more than that from a graph join
-  would be an accusation drawn from a join.
-</p>
+  would be an accusation drawn from a join.</p>
+</details>
 
 {# Coverage first: two of the three checks read the relation graph, and a
    question never raised because the evidence never reached the graph is the one
@@ -20,12 +21,12 @@
 <p class="muted">{{ report.coverage.note }}</p>
 <p class="muted">{{ report.note }}</p>
 
-<p class="muted">
-  <em>Real &mdash; keep it on the list</em> is a finished piece of review, not an
+<details class="why"><summary>What do these buttons do?</summary>
+<p><em>Real &mdash; keep it on the list</em> is a finished piece of review, not an
   outstanding task: it is how you say this one matters and should stay visible.
   <em>Explained</em> records the innocent account so nobody has to establish it
-  again. A reason is required either way.
-</p>
+  again. A reason is required either way.</p>
+</details>
 
 {% for question in report.questions %}
 <div style="border-left:3px solid {% if question.confirmed_throughout %}#166534{% else %}#999{% endif %};padding:.8em 1em;margin-bottom:.8em;background:#fafafa">
@@ -86,8 +87,6 @@
 {% endfor %}
 
 {% if not report.questions %}
-<p class="muted">Nothing in the shape of this corpus raises a question.
-Read the coverage line above before treating that as an all-clear &mdash; two of
-these three checks can only see relations that reached the graph.</p>
+<p class="muted">No questions raised. That is not an all-clear: only relations that reached the graph are checked.</p>
 {% endif %}
 {% endblock %}

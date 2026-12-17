@@ -16,7 +16,9 @@
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 
-<p class="message-info" style="margin-bottom:1em">{{ queue.headline }}</p>
+<details class="why"><summary>Why these, in this order?</summary>
+<p>{{ queue.headline }}</p>
+</details>
 {% if queue.withheld_note %}<p class="muted">{{ queue.withheld_note }}</p>{% endif %}
 
 <style>
