@@ -58,6 +58,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import use_local_model
 import orpheus.bundle as bundle_mod
 from orpheus import align, classify, entities, extract as extract_mod
 from orpheus import graph, ingest
@@ -148,8 +149,7 @@ def canary(tmp_path_factory):
     bundle_mod.register(store, bundle, actor_id="act_canary")
     bundle_mod.apply_schema(store, bundle)
     store.set_setting("extraction_engine", "chat", "act_canary")
-    store.set_setting("local_base_url",
-                      f"http://127.0.0.1:{server.server_port}/v1", "act_canary")
+    use_local_model(store, f"http://127.0.0.1:{server.server_port}/v1")
     store.conn.commit()
 
     documents = []

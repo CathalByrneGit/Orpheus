@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Reading {{ document.filename }}{% endblock %}
 {% block content %}
 <p><a href="{{ urls.path('/-/orpheus/document/' + document.document_id) }}">&larr; {{ document.filename }}</a>
@@ -13,7 +13,7 @@
 
 <h1>Page {{ page.page_no }} of {{ document.n_pages }}</h1>
 
-<p style="color:#666">{{ progress.note }}</p>
+<p class="muted">{{ progress.note }}</p>
 
 <p>
   {% for n in range(1, (document.n_pages or 1) + 1) %}
@@ -24,7 +24,7 @@
        style="padding:.15em .45em;{% if n in progress.unread %}color:#999{% else %}font-weight:bold{% endif %}">{{ n }}</a>
     {%- endif %}
   {% endfor %}
-  <span style="color:#888">&nbsp;bold = read</span>
+  <span class="faint">&nbsp;bold = read</span>
 </p>
 
 <div style="display:flex;gap:1.5em;align-items:flex-start;flex-wrap:wrap">
@@ -32,8 +32,7 @@
   {# The page itself. Everything offered on the right points into this. #}
   <div style="flex:1 1 24em;min-width:20em">
     <h2>The page</h2>
-    <div style="border:1px solid #ddd;padding:1em;white-space:pre-wrap;
-                line-height:1.5;max-height:34em;overflow:auto">{{ page.text }}</div>
+    <div style="border:1px solid #ddd;padding:1em;white-space:pre-wrap;line-height:1.5;max-height:34em;overflow:auto">{{ page.text }}</div>
   </div>
 
   {# The right column is where the machine offers something about this page.
@@ -57,12 +56,12 @@
     {# implementation of them here. What this page adds is the one thing   #}
     {# that view cannot know: which document and page you are looking at.  #}
     {# ------------------------------------------------------------------ #}
-      <p style="color:#666">
-        The chat is told which document and page you are on, and answers through
+      <details class="why"><summary>How does the chat work?</summary>
+<p>The chat is told which document and page you are on, and answers through
         the Orpheus tools, so what comes back carries its source and whether
         anybody has checked it. It can record something extraction missed, and
-        will ask you before it does.
-      </p>
+        will ask you before it does.</p>
+</details>
 
       <form id="orpheus-ask" style="display:flex;gap:.5em;flex-wrap:wrap">
         <input id="orpheus-ask-text" type="text" style="flex:1 1 26em;min-width:16em"
@@ -72,8 +71,7 @@
       </form>
       <p id="orpheus-ask-error" class="message-error" hidden></p>
 
-      <iframe id="orpheus-chat" title="Chat about this page" hidden
-              style="width:100%;height:34em;border:1px solid #ddd;margin-top:1em"></iframe>
+      <iframe id="orpheus-chat" title="Chat about this page" hidden style="width:100%;height:34em;border:1px solid #ddd;margin-top:1em"></iframe>
     <script>
     (function () {
       const form = document.getElementById("orpheus-ask");
@@ -173,15 +171,17 @@
     {% if agent_available %}
     <h2 style="margin-top:1.5em;border-top:1px solid #ddd;padding-top:1em">
       Outstanding on this page</h2>
-    <p style="color:#666;margin-top:0">Offers nobody has settled — from the
+    <details class="why"><summary>Why?</summary>
+<p>Offers nobody has settled — from the
     pattern pass or from the chat, which now share one queue. They keep across
     sessions, so they are here rather than only in a conversation.</p>
+</details>
     {% endif %}
     <div id="panel-record">
         {% if not agent_available %}<h2>Worth recording?</h2>{% endif %}
 
         {% if not page.has_been_read %}
-        <p style="color:#666">Nobody has read this page with the machine yet.</p>
+        <p class="muted">Nobody has read this page with the machine yet.</p>
         {% endif %}
 
         <form action="{{ urls.path('/-/orpheus/read/act') }}" method="post" style="margin-bottom:1em">
@@ -202,24 +202,28 @@
             <input type="checkbox" name="with_context" value="1">
             with the rest of the document behind it
           </label>
-          <p style="color:#666;margin:.4em 0 0">The pattern pass cannot offer
+          <details class="why"><summary>Does this send anything off-site?</summary>
+<p>The pattern pass cannot offer
           something the page does not contain, so it needs no opt-in and sends
           nothing anywhere. A model does, and goes through the same gate as any
           other model call.</p>
-          <p style="color:#666;margin:.2em 0 0">Context lets a model read a
+</details>
+          <details class="why"><summary>What does the surrounding document add?</summary>
+<p>Context lets a model read a
           clause in the light of a definition on an earlier page. It sends
           several pages instead of one, charged to the same budget, and it does
           not widen what may be reported: an offer quoting the background is
           discarded rather than filed under this page.</p>
+</details>
         </form>
 
         {% if page.suggestions %}
         {% for s in page.suggestions %}
         <div style="border-left:3px solid #1d4ed8;background:#fafafa;padding:.7em 1em;margin-bottom:.6em">
           <p style="margin:0"><strong>{{ s.type_id }}</strong>
-            <span style="color:#666">&middot; {{ s.confidence }} &middot; {{ s.engine }}</span></p>
+            <span class="muted">&middot; {{ s.confidence }} &middot; {{ s.engine }}</span></p>
           {% if s.excerpt %}
-          <blockquote style="color:#444;border-left:3px solid #ccc;padding-left:1em;margin:.4em 0">
+          <blockquote class="muted" style="border-left:3px solid #ccc;padding-left:1em;margin:.4em 0">
             {{ s.excerpt }}
           </blockquote>
           {% endif %}
@@ -232,12 +236,11 @@
               {% for key, value in s.properties.items() %}
               {% if key != 'page_no' %}
               <tr>
-                <td style="color:#666;padding-right:.6em">{{ key }}</td>
+                <td class="muted" style="padding-right:.6em">{{ key }}</td>
                 {# Editable on the way in: the common case is the machine spotting
                    the right thing and getting one field wrong, and accept-then-amend
                    would be two steps for one act. #}
-                <td><input type="text" name="prop_{{ key }}" value="{{ value }}"
-                           style="width:14em"></td>
+                <td><input type="text" name="prop_{{ key }}" value="{{ value }}" style="width:14em"></td>
               </tr>
               {% endif %}
               {% endfor %}
@@ -249,17 +252,15 @@
         </div>
         {% endfor %}
         {% elif page.has_been_read %}
-        <p style="color:#666">Nothing outstanding on this page. That is a finding
-        too &mdash; the page was read and held nothing worth recording, which is not
-        the same as nobody having opened it.</p>
+        <p class="muted">Nothing worth recording on this page.</p>
         {% endif %}
 
         {% if decided %}
         <details style="margin-top:1em">
-          <summary style="cursor:pointer">{{ decided|length }} already decided on this page</summary>
+          <summary class="click">{{ decided|length }} already decided on this page</summary>
           <div style="margin-top:.6em">
             {% for s in decided %}
-            <p style="margin:.2em 0;color:#666">
+            <p class="muted" style="margin:.2em 0">
               <strong>{{ s.status }}</strong> &middot; {{ s.type_id }}
               {%- if s.note %} &mdash; {{ s.note }}{% endif %}
             </p>
@@ -272,10 +273,5 @@
 </div>
 
 
-<p style="color:#666;margin-top:1.5em">
-  Nothing on the right is in the store until you record it. What you record
-  arrives as a confirmed fact with this page and this excerpt behind it; what
-  you dismiss is kept, because it is the only evidence there is about whether
-  these suggestions are worth reading.
-</p>
+<p class="muted">Nothing is stored until you record it.</p>
 {% endblock %}

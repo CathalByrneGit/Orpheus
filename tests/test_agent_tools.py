@@ -89,7 +89,8 @@ def call(fn, datasette, who=ADMIN, **kwargs):
 def test_a_lookup_distinguishes_absent_from_unextracted(served):
     result = call(agent.find_entity, served, query="Ardmore Digital Ltd")
     assert "documents_naming_it_with_no_extraction" in result
-    assert "doc_1" in result["documents_already_carrying_it"]
+    assert {"filename": "contract.txt", "document_id": "doc_1"} \
+        in result["documents_already_carrying_it"]
     assert "not 'absent'" in result["reading"]
 
 
@@ -184,30 +185,20 @@ def test_a_missing_search_index_is_reported_rather_than_thrown(tmp_path):
     assert "do not report either" in result["caveat"]
 
 
-def test_the_reading_page_only_offers_a_chat_that_can_answer(served, monkeypatch):
-    # Installed is not enough. Without a model configured for datasette-llm
-    # every chat opens and then fails on the first message, which is a worse
-    # offer than making none.
+def test_the_reading_page_only_offers_a_chat_that_can_answer(served):
+    pytest.importorskip("datasette_agent")
     import orpheus_datasette as plugin
 
-    assert not plugin._agent_available(served), \
-        "no default_model is configured in the base test config"
+    served.root_enabled = True
+    root = {"id": "root"}
 
-    if agent.AgentTool is None:
-        # The other half of the rule -- installed -- cannot be exercised on a
-        # bare install, and its absence is not this test's subject.
-        pytest.skip("datasette-agent is not installed")
+    def offered(actor, configured):
+        return asyncio.run(plugin._agent_available(
+            served, actor, {"local_model_configured": configured}))
 
-    class WithModel:
-        def __init__(self, inner):
-            self._inner = inner
-
-        def plugin_config(self, name):
-            if name == "datasette-llm":
-                return {"default_model": "anthropic/claude-sonnet-5"}
-            return self._inner.plugin_config(name)
-
-    assert plugin._agent_available(WithModel(served))
+    assert not offered(root, False), "no model chosen in Settings"
+    assert not offered(STRANGER, True), "not allowed to use the agent"
+    assert offered(root, True)
 
 
 def test_the_passage_tool_says_a_suggestion_is_not_an_extraction(served):
@@ -290,7 +281,7 @@ def test_the_comparison_tool_hands_over_evidence_and_no_verdict(two_pages):
 
 
 def test_it_says_when_somebody_has_already_looked(two_pages):
-    call(agent.record_comparison, two_pages, entity_id="ent_a",
+    call(agent.record_comparison, two_pages, context=_Answer(True), entity_id="ent_a",
          other_entity_id="ent_b", status="different",
          rationale="Different registered numbers in the 2019 filing.")
 
@@ -301,7 +292,7 @@ def test_it_says_when_somebody_has_already_looked(two_pages):
 
 
 def test_recording_a_comparison_never_merges(two_pages):
-    result = call(agent.record_comparison, two_pages, entity_id="ent_a",
+    result = call(agent.record_comparison, two_pages, context=_Answer(True), entity_id="ent_a",
                   other_entity_id="ent_b", status="same",
                   rationale="Same company, same address.")
     assert result["recorded"]["status"] == "same"
@@ -317,7 +308,7 @@ def test_recording_a_comparison_never_merges(two_pages):
 
 
 def test_a_status_the_vocabulary_does_not_have_is_refused(two_pages):
-    result = call(agent.record_comparison, two_pages, entity_id="ent_a",
+    result = call(agent.record_comparison, two_pages, context=_Answer(True), entity_id="ent_a",
                   other_entity_id="ent_b", status="probably",
                   rationale="a hunch")
     # Said back rather than raised, so the model can correct it instead of the
@@ -407,3 +398,96 @@ def test_a_person_who_may_see_the_document_is_served(paged):
     store.close()
     page = call(agent.entity_page, served, who=STRANGER, entity_id=entity_id)
     assert "Ardmore" in json.dumps(page)
+
+
+# -- nothing is decided without the person saying yes ------------------------
+
+class _Answer:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    async def ask_user(self, question, **_):
+        self.asked.append(question)
+        return self.answer
+
+
+@pytest.mark.parametrize("fn, kwargs", [
+    ("reject_register_row", {"register_id": "reg_x", "row_no": 1, "note": "typo"}),
+    ("decide_ontology_candidate", {"candidate_id": "cand_x", "decision": "accepted"}),
+])
+def test_declining_stops_the_write_before_it_starts(served, monkeypatch, fn, kwargs):
+    async def never(*_):
+        raise AssertionError("wrote after the person said no")
+
+    monkeypatch.setattr(agent, "_write", never)
+    context = _Answer(False)
+    result = call(getattr(agent, fn), served, context=context, **kwargs)
+    assert context.asked and result["declined"] is True
+
+
+def test_raw_write_sql_is_denied_even_to_root(served):
+    from datasette.resources import DatabaseResource
+    served.root_enabled = True
+    assert not asyncio.run(served.allowed(
+        action="execute-write-sql", resource=DatabaseResource("store"),
+        actor={"id": "root"}))
+
+
+def test_declining_a_comparison_records_nothing(two_pages, monkeypatch):
+    async def never(*_):
+        raise AssertionError("wrote after the person said no")
+
+    monkeypatch.setattr(agent, "_write", never)
+    context = _Answer(False)
+    result = call(agent.record_comparison, two_pages, context=context,
+                  entity_id="ent_a", other_entity_id="ent_b",
+                  status="same", rationale="same address")
+    assert context.asked and result["declined"] is True
+
+
+# -- which model the chat and extraction get -----------------------------------
+
+def _models_plugin():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "plugins" / "orpheus_models.py"
+    spec = importlib.util.spec_from_file_location("orpheus_models_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Served:
+    def plugin_config(self, _):
+        return {"database": "store"}
+
+    def get_database(self, _):
+        return object()
+
+
+@pytest.mark.parametrize("purpose", ["agent", "orpheus"])
+def test_only_local_models_are_offered(purpose):
+    from types import SimpleNamespace
+    models = [SimpleNamespace(model_id=i) for i in
+              ("gpt-5", "llama-server/gemma", "llama-server/qwen")]
+    plugin = _models_plugin()
+    kept = plugin.llm_filter_models(_Served(), models, purpose)
+    assert [m.model_id for m in kept] == ["llama-server/gemma", "llama-server/qwen"]
+    assert plugin.llm_filter_models(_Served(), models, "enrichments") is None
+
+
+@pytest.mark.parametrize("config, expected", [
+    ({}, "llama-server/gemma"),
+    ({"default_model": "llama-server/qwen"}, "llama-server/qwen"),
+    ({"default_model": "gpt-5"}, "llama-server/gemma"),
+    ({"default_model": "llama-server/gemma",
+      "purposes": {"orpheus": {"model": "llama-server/qwen"}}}, "llama-server/qwen"),
+])
+def test_the_model_is_the_one_chosen_for_the_job(monkeypatch, config, expected):
+    web_config = pytest.importorskip("datasette_llm.web_config")
+    plugin = _models_plugin()
+    monkeypatch.setattr(web_config, "effective_config", lambda _: config)
+    monkeypatch.setattr(plugin, "_enabled",
+                        lambda: ["llama-server/gemma", "llama-server/qwen"])
+    assert plugin.pick(_Served(), "orpheus") == expected
+
+

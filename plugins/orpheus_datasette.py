@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path, PurePosixPath
 
 from datasette import hookimpl
+from datasette.utils import await_me_maybe
 from datasette.permissions import PermissionSQL
 from datasette.utils.asgi import Response
 
@@ -255,8 +256,11 @@ async def _call(datasette, request, method: str, path: str,
 @hookimpl
 def register_routes():
     return [
+        (r"^/(?P<format>)$", home),
         (r"^/-/orpheus$", index_page),
         (r"^/-/orpheus/upload$", upload),
+        (r"^/-/orpheus/search$", search_page),
+        (r"^/-/orpheus/settings$", settings_page),
         (r"^/-/orpheus/ref/(?P<ref>[^/]+)$", ref_permalink),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)/redact$", redact_act),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)$", document_page),
@@ -412,7 +416,8 @@ async def read_page(datasette, request):
         # The chat panel is only offered where there is a chat to open. The
         # `agent` extra is optional and this page has to read the same without
         # it, so the template asks rather than assuming.
-        "agent_available": _agent_available(datasette),
+        "agent_available": await _agent_available(datasette, request.actor,
+                                                  capabilities or {}),
         "chat_passage": _chat_passage(page.get("text") or ""),
         "error": request.args.get("error"),
         "note": request.args.get("note"),
@@ -438,19 +443,57 @@ def _chat_passage(text: str) -> dict:
     return {"text": text[:CHAT_PASSAGE_LIMIT], "truncated": True}
 
 
-def _agent_available(datasette) -> bool:
-    """Is datasette-agent installed and usable by this deployment?
+async def _agent_available(datasette, actor, capabilities: dict) -> bool:
+    """Would a chat opened by this person work?
 
-    Installed is not enough: without a model configured for `datasette-llm`
-    every chat opens and then fails on the first message, which is a worse
-    offer than not making one.
+    Three things: datasette-agent is installed, a local model is enabled (it is the only one the chat is given), and this person may use
+    the agent. Offering it otherwise is offering an error.
     """
     try:
         import datasette_agent  # noqa: F401
     except ImportError:
         return False
-    config = datasette.plugin_config("datasette-llm") or {}
-    return bool(config.get("default_model"))
+    if not capabilities.get("local_model_configured"):
+        return False
+    return bool(await datasette.allowed(action="datasette-agent", actor=actor))
+
+
+@hookimpl(hookwrapper=True)
+def actor_from_request(datasette, request):
+    """Signing in with Bluesky proves who somebody is, not that they are invited.
+
+    With `datasette-auth-atproto` installed anybody with an account can obtain
+    an actor, and the generated config admits any actor. So a DID is nobody at
+    all here until `bluesky_allow` in this plugin's config names it.
+    """
+    outcome = yield
+    allowed = set(_config(datasette).get("bluesky_allow") or ())
+
+    def vetted(result):
+        async def resolve():
+            actor = await await_me_maybe(result)
+            if actor and str(actor.get("id", "")).startswith("did:") \
+                    and actor["id"] not in allowed:
+                return None
+            return actor
+        return resolve
+
+    outcome.force_result([vetted(result) for result in outcome.get_result()])
+
+
+@hookimpl
+def extra_template_vars(template, datasette, request):
+    if template is None or not str(template).startswith("orpheus_"):
+        return {}
+
+    async def inner():
+        if not request or not request.actor:
+            return {"orpheus_chat": False}
+        _, capabilities = await _call(datasette, request, "GET", "/capabilities")
+        return {"orpheus_chat": await _agent_available(
+            datasette, request.actor, capabilities or {})}
+
+    return inner
 
 
 async def read_act(datasette, request):
@@ -499,7 +542,7 @@ async def read_act(datasette, request):
             # correction, applied on the way in rather than as a second step.
             body["properties"] = {key[len("prop_"):]: value
                                   for key, value in form.items()
-                                  if key.startswith("prop_") and value != ""}
+                                  if key.startswith("prop_")}
         status, result = await _call(
             datasette, request, "POST",
             f"/suggestions/{suggestion_id}/{action}", body)
@@ -1406,6 +1449,19 @@ def _redirect(datasette, path: str, **params) -> Response:
     return Response.redirect(datasette.urls.path(path) + separator + query)
 
 
+async def home(datasette, request, send):
+    """Someone signed in lands on their documents, not on a list of tables.
+
+    Datasette's own homepage is still at `/-/` (the "Data" link), and still
+    answers here for anyone signed out or searching.
+    """
+    if request.actor and request.method == "GET" and not request.query_string:
+        return _redirect(datasette, "/-/orpheus")
+    from datasette.views.index import IndexView
+
+    return await IndexView.as_view(datasette)(request, send)
+
+
 async def index_page(datasette, request):
     if not request.actor:
         return Response.text("Sign in to use Orpheus.", status=403)
@@ -1418,6 +1474,41 @@ async def index_page(datasette, request):
         "error": request.args.get("error"),
         "uploaded": request.args.get("uploaded"),
         "note": request.args.get("note"),
+    })
+
+
+async def search_page(datasette, request):
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    status, results = await _call(datasette, request, "GET", "/search",
+                                  {"q": request.args.get("q") or ""})
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=results["error"]["message"])
+    return await _render(datasette, request, "orpheus_search.html",
+                         {"results": results})
+
+
+async def settings_page(datasette, request):
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    error = note = None
+    typed = None
+    if request.method == "POST":
+        form = await request.post_vars()
+        typed = {key: form.get(key) or "" for key in
+                 ("extraction_engine", "cloud_ai_policy", "chat_tools")}
+        status, result = await _call(datasette, request, "POST", "/settings", typed)
+        if status == 200:
+            return _redirect(datasette, "/-/orpheus/settings", note="Saved.")
+        error = result["error"]["message"]
+
+    status, settings = await _call(datasette, request, "GET", "/settings")
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=settings["error"]["message"])
+    return await _render(datasette, request, "orpheus_settings.html", {
+        "settings": {**settings, **(typed or {})},
+        "error": error,
+        "note": note or request.args.get("note"),
     })
 
 
@@ -1530,8 +1621,12 @@ async def document_page(datasette, request):
         return _redirect(datasette, "/-/orpheus", error=document["error"]["message"])
     _, instances = await _call(datasette, request, "GET",
                                f"/documents/{document_id}/instances")
+    # The source text sits beside the facts. A redacted document has none.
+    text_status, text = await _call(datasette, request, "GET",
+                                    f"/documents/{document_id}/text")
 
     return await _render(datasette, request, "orpheus_document.html", {
+        "pages": text["pages"] if text_status == 200 else [],
         "document": document,
         "review": document.get("review", {}),
         "instances": (instances or {}).get("instances", []),
@@ -1539,6 +1634,28 @@ async def document_page(datasette, request):
         "note": request.args.get("note"),
         "uploaded": request.args.get("uploaded"),
     })
+
+
+def _edited_fields(form) -> dict:
+    """The `change_*` fields that differ from the `was_*` value they rendered with.
+
+    A blank is a change like any other: it is how a person deletes a value the
+    machine made up. Line breaks are ignored in the comparison because a text
+    input strips them, and would otherwise read as an edit nobody made. A post
+    with no `was_*` at all sends everything, and the core drops what matches.
+    """
+    def flat(value):
+        return value.replace("\r", "").replace("\n", "")
+
+    changes = {}
+    for key, value in form.items():
+        if not key.startswith("change_"):
+            continue
+        name = key[len("change_"):]
+        was = form.get("was_" + name)
+        if was is None or flat(value) != flat(was):
+            changes[name] = value
+    return changes
 
 
 async def review(datasette, request):
@@ -1558,15 +1675,13 @@ async def review(datasette, request):
         return _redirect(datasette, target, error=f"Unknown action {action!r}.")
 
     body: dict = {"note": form.get("note") or None}
+    changes = _edited_fields(form)
+    # Confirming over an edit would record the machine's value as checked by
+    # the person who had just corrected it. The edit decides the verb.
+    if action == "confirm" and changes:
+        action = "amend"
     if action == "amend":
-        # Every rendered field comes back, changed or not; the core drops the
-        # ones that match what is stored and refuses an amendment that turns
-        # out to be empty, so there is no second opinion about it here. A blank
-        # field is skipped rather than sent: it means the person cleared the
-        # box, not that they meant to store an empty string.
-        body["changes"] = {key[len("change_"):]: value
-                           for key, value in form.items()
-                           if key.startswith("change_") and value != ""}
+        body["changes"] = changes
 
     status, result = await _call(datasette, request, "POST",
                                  f"/instances/{instance_id}/{action}", body)

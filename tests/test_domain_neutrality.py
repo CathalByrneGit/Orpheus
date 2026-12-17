@@ -278,7 +278,7 @@ def test_the_drafted_bundles_are_valid_and_are_not_about_contracts(store):
     """Two bundles nobody wrote by hand.
 
     `peps-core` and `peps-people-core` came out of `orpheus ontology` run over
-    forty Python Enhancement Proposals — see docs/ontology.md. They are checked
+    forty Python Enhancement Proposals — see docs/notes/ontology.md. They are checked
     in because a claim about generality is worth more as an artefact than as a
     sentence, and because a change to `draft_bundle` that started producing
     invalid bundles would otherwise show up only the next time somebody
@@ -315,7 +315,7 @@ def test_the_richer_of_the_two_carries_what_makes_a_graph(store):
 def test_the_council_bundle_came_out_of_prose_with_no_structure_at_all(store):
     """Forty-eight documents of narrative governance minutes: no `Key: Value`
     anywhere, so the pattern pass proposed nothing and the model did all of it.
-    Eight types and eight link types, reviewed by hand — see docs/ontology.md.
+    Eight types and eight link types, reviewed by hand — see docs/notes/ontology.md.
     """
     council = bundle_mod.load(
         bundle_mod.BUNDLE_DIR / "council-core-0.2.0.json")

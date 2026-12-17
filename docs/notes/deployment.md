@@ -433,4 +433,4 @@ Do not use a public `datasette publish` target without review.
 
 ---
 
-[← Back to index](index.md) | [Next: Developer guide →](developer-guide.md)
+[← Back to index](index.md) | [Next: Developer guide →](../developer-guide.md)

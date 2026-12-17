@@ -465,3 +465,29 @@ def test_it_is_cleaned_up_when_ingest_fails_too(monkeypatch):
     # the common case, and it returned before any cleanup could run.
     seen = _drive_upload(monkeypatch, "report.pdf", ingest_status=400)
     assert not pathlib.Path(seen["path"]).parent.exists()
+
+
+# -- the front door ---------------------------------------------------------
+
+def _front_door(path, signed_in):
+    from datasette.app import Datasette
+
+    ds = Datasette(memory=True, plugins_dir=str(ROOT / "plugins"),
+                   template_dir=str(ROOT / "templates"))
+    cookies = ({"ds_actor": ds.client.actor_cookie({"id": "u1"})}
+               if signed_in else {})
+    return asyncio.run(ds.client.get(path, cookies=cookies))
+
+
+@pytest.mark.parametrize("path, signed_in, status", [
+    ("/", True, 302),          # to the app
+    ("/", False, 200),         # Datasette's own homepage, as before
+    ("/?q=anything", True, 200),
+    ("/-/", True, 200),        # where the "Data" link goes
+])
+def test_who_lands_where(path, signed_in, status):
+    pytest.importorskip("datasette")
+    response = _front_door(path, signed_in)
+    assert response.status_code == status
+    if status == 302:
+        assert response.headers["location"].endswith("/-/orpheus")

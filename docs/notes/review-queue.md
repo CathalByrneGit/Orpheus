@@ -49,7 +49,7 @@ reviewer's attention the software takes for itself.
 
 `/-/orpheus/review/queue`, or **Review queue** in the menu.
 
-![One finding, the sentence it was read from, its values, and the keys to decide it](images/review-queue.png)
+![One finding, the sentence it was read from, its values, and the keys to decide it](../images/review-queue.png)
 
 Three things are different, and each is one of the reasons the document page is
 slow:

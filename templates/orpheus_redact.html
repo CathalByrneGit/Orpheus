@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Redact {{ document.filename }}{% endblock %}
 {% block content %}
 <p><a href="{{ urls.path('/-/orpheus/document/' + document.document_id) }}">&larr; {{ document.filename }}</a></p>
@@ -20,22 +20,22 @@
 </p>
 
 <h2>What goes</h2>
-<p style="color:#666">Counted against the store as it is now, not estimated.</p>
+<p class="muted">Counted against the store as it is now, not estimated.</p>
 <table class="rows-and-columns">
   <tbody>
   {% for name, n in preview.would_remove.items() %}
     {% if n %}
-    <tr><th style="text-align:left">{{ name.replace('_', ' ') }}</th><td>{{ n }}</td></tr>
+    <tr><th>{{ name.replace('_', ' ') }}</th><td>{{ n }}</td></tr>
     {% endif %}
   {% endfor %}
   {% for path in preview.files %}
-    <tr><th style="text-align:left">file</th><td><code>{{ path }}</code></td></tr>
+    <tr><th>file</th><td><code>{{ path }}</code></td></tr>
   {% endfor %}
   </tbody>
 </table>
 
 {% if preview.would_remove.entity_pages %}
-<p style="color:#666">
+<p class="muted">
   {{ preview.would_remove.entity_pages }} wiki page(s) have no source but this
   document, so they go with it. A page that outlived every one of its sources
   would assert something no document says.
@@ -56,8 +56,7 @@
   </p>
   <p>
     <button type="submit">Redact this document</button>
-    <a href="{{ urls.path('/-/orpheus/document/' + document.document_id) }}"
-       style="margin-left:1em">Cancel</a>
+    <a href="{{ urls.path('/-/orpheus/document/' + document.document_id) }}" style="margin-left:1em">Cancel</a>
   </p>
 </form>
 {% endblock %}

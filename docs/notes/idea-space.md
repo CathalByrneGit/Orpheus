@@ -52,7 +52,7 @@ what this whole project is for.
 
 So every card says which it is, in the header line paper itself renders:
 
-![A brief citing a contested page, a checked fact, an unchecked one and a document — each card saying which it is](images/idea-space-before.png)
+![A brief citing a contested page, a checked fact, an unchecked one and a document — each card saying which it is](../images/idea-space-before.png)
 
 `Halloran Instruments, Inc. · in dispute`. `Kestrel Medical Group PLC ·
 unchecked`. The confirmed one carries no suffix at all, which is deliberate: the
@@ -68,7 +68,7 @@ contested. The dispute wins.
 The store moves. Here is the same brief, with not one word of its prose changed,
 after the document it rests on was redacted:
 
-![The same brief after a redaction: the page down to one mention, two facts gone, the document a tombstone](images/idea-space-after.png)
+![The same brief after a redaction: the page down to one mention, two facts gone, the document a tombstone](../images/idea-space-after.png)
 
 The contested page lost its dispute and its confirmation, because both lived in
 the document that went; it is down to one mention and is now unchecked. The two

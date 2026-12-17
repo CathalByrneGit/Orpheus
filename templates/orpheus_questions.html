@@ -1,47 +1,44 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Questions{% endblock %}
 {% block content %}
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Orpheus</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/network') }}">Network</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/lint') }}">Lint</a></p>
-
 <h1>Questions this corpus raises</h1>
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="message-info" style="border-left:3px solid #1d4ed8">
-  <strong>None of this is a finding.</strong> A shared subcontractor is usually a
+<p class="muted">These are questions to look into, not findings.</p>
+<details class="why"><summary>Why?</summary>
+<p><strong>None of this is a finding.</strong> A shared subcontractor is usually a
   small market or a specialist everybody uses. What the corpus can honestly say
   is that two parties are closer than they look, here is the chain, and here is
   how much of it anybody has checked. Saying more than that from a graph join
-  would be an accusation drawn from a join.
-</p>
+  would be an accusation drawn from a join.</p>
+</details>
 
 {# Coverage first: two of the three checks read the relation graph, and a
    question never raised because the evidence never reached the graph is the one
    nobody will think to look for. #}
-<p style="color:#666">{{ report.coverage.note }}</p>
-<p style="color:#666">{{ report.note }}</p>
+<p class="muted">{{ report.coverage.note }}</p>
+<p class="muted">{{ report.note }}</p>
 
-<p style="color:#666">
-  <em>Real &mdash; keep it on the list</em> is a finished piece of review, not an
+<details class="why"><summary>What do these buttons do?</summary>
+<p><em>Real &mdash; keep it on the list</em> is a finished piece of review, not an
   outstanding task: it is how you say this one matters and should stay visible.
   <em>Explained</em> records the innocent account so nobody has to establish it
-  again. A reason is required either way.
-</p>
+  again. A reason is required either way.</p>
+</details>
 
 {% for question in report.questions %}
 <div style="border-left:3px solid {% if question.confirmed_throughout %}#166534{% else %}#999{% endif %};padding:.8em 1em;margin-bottom:.8em;background:#fafafa">
   <p style="margin:0">
     <strong>{{ question.summary }}</strong><br>
-    <span style="color:#666">{{ question.kind|replace('_', ' ') }} &middot;
+    <span class="muted">{{ question.kind|replace('_', ' ') }} &middot;
       {% if question.confirmed_throughout %}every hop confirmed
-      {% else %}<span style="color:#b45309">rests on links nobody has
+      {% else %}<span class="warn">rests on links nobody has
       checked</span>{% endif %}</span>
   </p>
 
-  <ul style="margin:.5em 0;color:#444">
+  <ul class="muted" style="margin:.5em 0">
     {% for hop in question.chain %}
     <li>
       {% if hop.from_name %}
@@ -59,23 +56,22 @@
     {% endfor %}
   </ul>
 
-  <p style="margin:.3em 0 0;color:#666">{{ question.asks }}</p>
+  <p class="muted" style="margin:.3em 0 0">{{ question.asks }}</p>
 
   {% if question.review %}
   <p style="margin:.5em 0 0;padding:.5em .8em;background:#fff;border:1px solid #ddd">
     <strong>{{ question.review.status }}</strong>
     {%- if question.review_stale %}
-    <span style="color:#b45309">&mdash; decided against different evidence, so
+    <span class="warn">&mdash; decided against different evidence, so
     this is open again</span>{% endif %}<br>
-    <span style="color:#444">{{ question.review.rationale }}</span>
-    <span style="color:#888">&middot; {{ question.review.reviewed_at }}</span>
+    <span class="muted">{{ question.review.rationale }}</span>
+    <span class="faint">&middot; {{ question.review.reviewed_at }}</span>
   </p>
   {% endif %}
 
   {# Where the individual decides. The reason is required, because it is the
      part worth anything to whoever looks at this next. #}
-  <form action="{{ urls.path('/-/orpheus/questions/act') }}" method="post"
-        style="margin-top:.6em">
+  <form action="{{ urls.path('/-/orpheus/questions/act') }}" method="post" style="margin-top:.6em">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="fingerprint" value="{{ question.fingerprint }}">
     <input type="hidden" name="kind" value="{{ question.kind }}">
@@ -91,8 +87,6 @@
 {% endfor %}
 
 {% if not report.questions %}
-<p style="color:#666">Nothing in the shape of this corpus raises a question.
-Read the coverage line above before treating that as an all-clear &mdash; two of
-these three checks can only see relations that reached the graph.</p>
+<p class="muted">No questions raised. That is not an all-clear: only relations that reached the graph are checked.</p>
 {% endif %}
 {% endblock %}

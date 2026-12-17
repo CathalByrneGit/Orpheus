@@ -1,33 +1,29 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}Ontology{% endblock %}
 {% block content %}
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Orpheus</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/wiki') }}">Wiki</a>
-   &middot; <a href="{{ urls.path('/-/orpheus/network') }}">Network</a></p>
-
 <h1>What are these documents about?</h1>
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="message-info" style="border-left:3px solid #1d4ed8">
-  <strong>The machine proposes; you decide.</strong> A survey is good at
+<p class="muted">The machine proposes types and fields. You decide which to keep.</p>
+<details class="why"><summary>Why?</summary>
+<p><strong>The machine proposes; you decide.</strong> A survey is good at
   noticing that the same kind of thing keeps appearing and that it keeps
   carrying the same handful of attributes. It is bad at what follows &mdash;
   whether two of these are one type with a role, whether a property should have
   been a type of its own. Those are the commitments that make an ontology
   yours, and accepting an object type fixes the shape of every row that will
-  ever be filed under it.
-</p>
+  ever be filed under it.</p>
+</details>
 
-{% if reading %}<p style="color:#666">{{ reading }}</p>{% endif %}
+{% if reading %}<p class="muted">{{ reading }}</p>{% endif %}
 
 {# Surveying. The pattern pass leads because it sends nothing anywhere and
    cannot propose a field the documents do not contain. #}
 <details style="margin:1em 0;padding:.6em .9em;background:#fafafa;border:1px solid #ddd">
-  <summary style="cursor:pointer"><strong>Read the corpus again</strong></summary>
-  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post"
-        style="margin-top:.7em">
+  <summary class="click"><strong>Read the corpus again</strong></summary>
+  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" style="margin-top:.7em">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="action" value="survey">
     <p style="margin:.3em 0">
@@ -44,7 +40,7 @@
         <input type="number" name="min_support" value="2" min="1" style="width:4em">
         document(s)</label>
     </p>
-    <p style="margin:.3em 0;color:#666">
+    <p class="muted" style="margin:.3em 0">
       <label><input type="checkbox" name="cloud_opt_in" value="1">
         send these documents to a cloud model</label>
       <input type="hidden" name="tier" value="cloud">
@@ -54,7 +50,7 @@
   </form>
 </details>
 
-<p style="color:#666">
+<p class="muted">
   Showing <strong>{{ showing }}</strong> &middot;
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status=proposed">proposed</a> &middot;
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status=accepted">accepted</a> &middot;
@@ -66,18 +62,18 @@
 {# A queue, not a listing: decide the top one and it leaves, so the front of it
    plus a count of what is behind is what a reviewer needs. Paging through it
    would shift everything under them the moment they decided anything. #}
-<p style="color:#888">
+<p class="faint">
   {{ candidates | length }} of <strong>{{ n_candidates }}</strong>
   {{ showing }}, most-supported first. Decide these and the next
   {{ candidates | length }} take their place.
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status={{ showing }}&amp;limit=0">Show all {{ n_candidates }}</a>
 </p>
 {% elif n_candidates %}
-<p style="color:#888">{{ n_candidates }} {{ showing }}, most-supported first.</p>
+<p class="faint">{{ n_candidates }} {{ showing }}, most-supported first.</p>
 {% endif %}
 
 {% if not candidates %}
-<p style="color:#666">Nothing {{ showing }}. A corpus of prose has no header
+<p class="muted">Nothing {{ showing }}. A corpus of prose has no header
   block to read, and the pattern pass will honestly find nothing in it &mdash;
   that is the correct answer, not a failure. Try a model.</p>
 {% endif %}
@@ -95,7 +91,7 @@
         {{ candidate.type_id }}.{{ candidate.property_id }}
       {%- endif -%}
     </strong>
-    <span style="color:#666">&middot; {{ candidate.kind|replace('_', ' ') }}
+    <span class="muted">&middot; {{ candidate.kind|replace('_', ' ') }}
       {%- if candidate.data_type %} &middot; {{ candidate.data_type }}{% endif %}
       {%- if candidate.name_style %} &middot; names normalise as
         {{ candidate.name_style }}{% endif %}
@@ -104,23 +100,23 @@
 
   {# Support, never a confidence. The model is not asked how sure it is, and a
      number between 0 and 1 beside a machine's proposal reads as one. #}
-  <p style="margin:.35em 0;color:#444">
+  <p class="muted" style="margin:.35em 0">
     <strong>seen in {{ candidate.n_documents }} of
       {{ candidate.n_sampled }}</strong> document(s) read
-    <span style="color:#888">&mdash; counted, not claimed</span>
+    <span class="faint">&mdash; counted, not claimed</span>
   </p>
 
   {% if candidate.description %}
-  <p style="margin:.3em 0;color:#444">{{ candidate.description }}</p>{% endif %}
+  <p class="muted" style="margin:.3em 0">{{ candidate.description }}</p>{% endif %}
   {% if candidate.rationale %}
-  <p style="margin:.3em 0;color:#666"><em>{{ candidate.rationale }}</em></p>{% endif %}
+  <p class="muted" style="margin:.3em 0"><em>{{ candidate.rationale }}</em></p>{% endif %}
 
   {# The evidence is the whole of what there is to check a type against. #}
   {% if candidate.evidence %}
-  <ul style="margin:.5em 0;color:#444;font-size:.95em">
+  <ul class="muted" style="margin:.5em 0;font-size:.95em">
     {% for item in candidate.evidence %}
     <li><code>{{ item.excerpt }}</code>
-      <span style="color:#888">&mdash;
+      <span class="faint">&mdash;
         <a href="{{ urls.path('/-/orpheus/document/' + item.document_id) }}">{{ item.filename }}</a>
         {%- if item.page_no %}, page {{ item.page_no }}{% endif %}
         {%- if item.alignment %} &middot; {{ item.alignment|replace('match_', '') }}{% endif %}</span>
@@ -134,38 +130,33 @@
     <strong>{{ candidate.status }}</strong>
     {%- if candidate.accepted_as %} as
       <code>{{ candidate.accepted_as }}</code>{% endif %}
-    {%- if candidate.note %}<br><span style="color:#444">{{ candidate.note }}</span>{% endif %}
+    {%- if candidate.note %}<br><span class="muted">{{ candidate.note }}</span>{% endif %}
   </p>
   {% if is_admin %}
   {# Some consequences only show up after the extraction has run: a type
      accepted without a `name` gets no wiki page, and every edge through it has
      nowhere to land. Changing your mind has to be possible for that warning to
      be worth anything. #}
-  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post"
-        style="margin-top:.4em">
+  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" style="margin-top:.4em">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="action" value="reopen">
     <input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}">
-    <input type="text" name="note" placeholder="why you are reconsidering"
-           style="width:20em">
+    <input type="text" name="note" placeholder="why you are reconsidering" style="width:20em">
     <button type="submit">Think again</button>
   </form>
   {% endif %}
   {% elif is_admin %}
   {# Renaming is the ordinary accepting move, so the box sits beside Accept
      rather than behind a second screen. #}
-  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post"
-        style="margin-top:.6em">
+  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" style="margin-top:.6em">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}">
     <label>call it
       <input type="text" name="accepted_as"
-             placeholder="{{ candidate.accepted_as or candidate.property_id or candidate.type_id }}"
-             style="width:14em"></label>
+             placeholder="{{ candidate.accepted_as or candidate.property_id or candidate.type_id }}" style="width:14em"></label>
     <button type="submit" name="decision" value="accepted">Accept</button>
     <button type="submit" name="decision" value="rejected">Not a thing</button>
-    <input type="text" name="note" placeholder="why (optional)"
-           style="width:18em;margin-left:.5em">
+    <input type="text" name="note" placeholder="why (optional)" style="width:18em;margin-left:.5em">
   </form>
   {% endif %}
 </div>
@@ -173,7 +164,7 @@
 
 {% if is_admin and accepted %}
 <h2>Draft a bundle from what you accepted</h2>
-<p style="color:#666">
+<p class="muted">
   {{ accepted|length }} accepted so far.
   {% if not has_types %}
   <strong>None of them is an object type</strong>, so there is nothing for the

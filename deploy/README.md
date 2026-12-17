@@ -77,4 +77,4 @@ server.
 ## Before anyone outside the host uses this
 
 The port is published on `127.0.0.1` only. Put a TLS-terminating reverse proxy
-in front of it. See [../docs/deployment.md](../docs/deployment.md).
+in front of it. See [../docs/notes/deployment.md](../docs/notes/deployment.md).

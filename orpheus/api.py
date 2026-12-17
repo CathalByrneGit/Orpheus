@@ -19,9 +19,18 @@ verbatim rather than replaced with a generic string.
 
 from __future__ import annotations
 
+import json
+import re
+import urllib.parse
+import urllib.request
+
+from . import localmodel
+
 import re
 from typing import Any, Callable
 
+from .audit import record_edit
+from .rubric import CLOUD_POLICIES
 from . import analysis, asof as asof_mod, audit as audit_mod, auth
 from . import bundle as bundle_mod, classify, concepts
 from . import entities as entities_mod
@@ -232,6 +241,8 @@ def capabilities(store, **_):
         "models": llm.status(store),
         "cloud": llm.cloud_policy(store),
         "extraction_engines": engines.available_engines(),
+        # Whether, not which: enough for a page to decide to offer a chat.
+        "local_model_configured": bool(localmodel.model_id(store)),
         "bundle": _bundle_summary(active),
         "confidence_rubric": rubric.CONFIDENCE,
     }
@@ -1620,6 +1631,97 @@ def get_ref_search(store, actor, body, **_):
     """Things the caller could cite, for the picker that offers them."""
     return {"hits": refs_mod.search(store, body.get("q") or "", actor,
                                     limit=_int(body, "limit", 10))}
+
+
+@route("GET", "/search")
+def get_search(store, actor, body, **_):
+    """Wiki pages, filenames and document text matching `q`, as this actor."""
+    query = " ".join((body.get("q") or "").split())
+    out = {"q": query, "pages": [], "documents": [], "text": []}
+    if not query:
+        return out
+    for hit in refs_mod.search(store, query, actor, limit=10):
+        kind = "pages" if hit["href"].startswith("/-/orpheus/wiki/") else "documents"
+        out[kind].append({k: hit[k] for k in ("label", "detail", "href")})
+
+    visible = {d["document_id"]: d["filename"] for d in
+               auth.visible_documents(store, actor, limit=1_000_000)}
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    for row in store.query(
+            "SELECT p.document_id, p.page_no, p.text FROM document_pages p "
+            "JOIN documents d ON d.document_id = p.document_id "
+            "WHERE d.redacted_at IS NULL AND p.text LIKE ? ESCAPE '\\' "
+            "ORDER BY d.date_added DESC, p.page_no", (f"%{escaped}%",)):
+        if row["document_id"] not in visible:
+            continue
+        found = re.search(re.escape(query), row["text"], re.I)
+        if not found:
+            continue
+        start, end = found.span()
+        out["text"].append({
+            "document_id": row["document_id"], "page_no": row["page_no"],
+            "filename": visible[row["document_id"]],
+            "before": row["text"][max(0, start - 90):start],
+            "match": found.group(0), "after": row["text"][end:end + 130]})
+        if len(out["text"]) >= 30:
+            break
+    return out
+
+
+def _require_settings_admin(actor) -> None:
+    # These decide whether document text may go to a cloud model.
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Settings are for administrators.")
+
+
+def _settings(store) -> dict:
+    from . import engines
+    return {
+        "extraction_engine": store.setting("extraction_engine", "auto"),
+        "cloud_ai_policy": store.setting("cloud_ai_policy", "disabled"),
+        "chat_tools": store.setting("chat_tools", "essential"),
+        "engines": engines.available_engines(),
+        "cloud_policies": list(CLOUD_POLICIES),
+    }
+
+
+@route("GET", "/settings")
+def get_settings(store, actor, body, **_):
+    _require_settings_admin(actor)
+    return _settings(store)
+
+
+@route("POST", "/settings")
+def post_settings(store, actor, body, **_):
+    _require_settings_admin(actor)
+    from . import engines
+    new = {}
+    if "extraction_engine" in body:
+        engine = body["extraction_engine"]
+        if engine != "auto" and engine not in engines.engine_names():
+            raise ApiError(400, f"Unknown extraction engine {engine!r}.")
+        new["extraction_engine"] = engine
+    if "cloud_ai_policy" in body:
+        if body["cloud_ai_policy"] not in CLOUD_POLICIES:
+            raise ApiError(400, f"Unknown cloud policy {body['cloud_ai_policy']!r}.")
+        new["cloud_ai_policy"] = body["cloud_ai_policy"]
+
+    if "chat_tools" in body:
+        if body["chat_tools"] not in ("essential", "all"):
+            raise ApiError(400, "Chat tools must be 'essential' or 'all'.")
+        new["chat_tools"] = body["chat_tools"]
+
+    # Everything is validated before anything is written.
+    before = _settings(store)
+    with store.transaction():
+        for key, value in new.items():
+            if value == before[key]:
+                continue
+            store.set_setting(key, value, _actor_id(actor))
+            record_edit(store, "org_settings", key, None, "setting",
+                        previous={key: before[key]}, new={key: value},
+                        actor_id=_actor_id(actor))
+    return _settings(store)
 
 
 @route("GET", "/grounding")

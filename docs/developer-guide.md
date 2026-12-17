@@ -1,4 +1,4 @@
-← [Back to index](index.md)
+← [Back to the README](../README.md)
 
 # Developer guide
 
@@ -24,7 +24,7 @@ not do.
 | `tesseract` + `pytesseract` | OCR | For scanned documents |
 | One of `langextract` / `gliner2` / `llm` | The model pass | Unless you register your own populator |
 | Node ≥ 20 and npm | Building the map's Svelte front end | Optional; without it the map falls back |
-| `datasette-enrichments` | Batch page reads with a progress UI | `[enrichments]`, from git |
+| `datasette-enrichments` | Batch page reads with a progress UI | `[enrichments]` |
 
 ```bash
 pip install -e '.[dev]'          # everything the test suite needs
@@ -38,7 +38,7 @@ Datasette 1.0 or newer specifically: browser file upload needs
 **The package imports and its tests pass with no engine installed.** Tests that
 need one drive a substitute populator through the same interface. That is
 deliberate — the engine choice is a setting, not an architecture. See
-[Extraction engines](extraction-engines.md).
+[Extraction engines](notes/extraction-engines.md).
 
 ---
 
@@ -60,7 +60,7 @@ looked complete. If ingest fails, check both `pip install -e '.[pdf]'` and
 python3 -m pytest
 ```
 
-1,146 tests, no skips beyond the optional extras you have not installed.
+No skips beyond the optional extras you have not installed.
 
 ### How the tests are built
 
@@ -217,7 +217,7 @@ had nothing to compare rather than that the store is sound.
 `export` writes an OKF/DocIt-shaped markdown bundle — one file per entity, one
 per source document, an index and a log. A page with no mention behind it is
 listed as not exported rather than written, which is the store's own invariant
-enforced at the boundary. See [Conflicts and lint](conflicts-and-lint.md).
+enforced at the boundary. See [Conflicts and lint](notes/conflicts-and-lint.md).
 
 ### Searching the corpus
 
@@ -265,7 +265,7 @@ cannot assert its own grounding.
 | `A stale writer lock … remains` | A writer crashed | Confirm nothing is running, then `--force-lock` |
 | `This connection is read-only` | A write on a `mode="read"` store | Open it for writing, or route through the API |
 | `cannot start a transaction within a transaction` | A caller drove a connection Datasette already had a transaction open on | Use `Store.adopt(conn, owns_transaction=False)` |
-| Datasette shows no rows | Served with `--immutable` against a live WAL store | Drop the flag — [Deployment](deployment.md#the-wal-and-immutable-mode-trap) |
+| Datasette shows no rows | Served with `--immutable` against a live WAL store | Drop the flag — [Deployment](notes/deployment.md#the-wal-and-immutable-mode-trap) |
 | Datasette has no canned queries | Filename stem does not match the config's database key | Name the file `orpheus.sqlite` |
 | Datasette dies at startup with `KeyError: 'sql'` | A canned query ended up in `--metadata` | Queries belong in `--config`; regenerate with `orpheus config` |
 | `no text to extract from` | Every page failed OCR | Check `document_pages.text_source`; configure an OCR backend |
@@ -346,4 +346,4 @@ decision the quality report depends on.
 
 ---
 
-[← Back to index](index.md) | [Next: Open decisions →](open-decisions.md)
+[← Back to index](notes/index.md) | [Next: Open decisions →](notes/open-decisions.md)

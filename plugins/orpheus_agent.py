@@ -15,22 +15,24 @@ for a writer of sentences.
 So every tool here returns the review state and the provenance **in the payload
 itself**, where the model cannot answer without having seen them, and the tool
 descriptions say plainly that they exist to be used instead of `sql_query`.
-That is a nudge and not a guarantee: `datasette-agent` builds its system prompt
-in one hardcoded function with no hook to extend it, so nothing here can stop a
-model reaching for raw SQL. Closing that needs an upstream change.
+That part is a nudge. What the agent is *able* to do is Datasette's permissions:
+`sql_query` is read-only and needs `execute-sql`, and `execute_write_sql` needs
+`execute-write-sql`, which the generated config denies, root included.
 
-Writes are narrower still. `record` is the only one, it goes through
-`context.ask_user()` first, and the wording put in front of the person is the
-draft itself -- type, values and the exact span -- because `human` is the one
-source nothing downstream questions.
+Every tool that records a decision asks the person through `context.ask_user()`
+before it writes. A description saying "only when they say so" is a request to
+the model; the question is what enforces it. (`read_page` files offers without
+asking, because an offer is itself the question.)
 """
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 
 from datasette import hookimpl
+from datasette.utils import await_me_maybe
 
 try:  # optional: `pip install 'orpheus[agent]'`
     from datasette_agent.tools import AgentTool
@@ -273,8 +275,16 @@ async def find_entity(datasette, actor, query: str):
         return {
             "query": query,
             "pages": pages,
-            "documents_naming_it_with_no_extraction": missed["unlinked"],
-            "documents_already_carrying_it": missed["linked_documents"],
+            "documents_naming_it_with_no_extraction": None if missed["unlinked"] is None else [
+                {"filename": store.scalar("SELECT filename FROM documents WHERE document_id = ?",
+                                          (h["document_id"],)), **h}
+                for h in missed["unlinked"]],
+            # Filename first: a small model repeats whatever comes first, and
+            # a person asked which documents does not want ids.
+            "documents_already_carrying_it": None if missed["linked_documents"] is None else [
+                {"filename": store.scalar("SELECT filename FROM documents WHERE document_id = ?", (d,)),
+                 "document_id": d}
+                for d in missed["linked_documents"]],
             "caveat": missed["caveat"],
             "reading": (
                 "Three different answers, and they need different words. A page "
@@ -405,14 +415,33 @@ async def register_columns(datasette, actor):
     return json.dumps(await _read(datasette, run), default=str)
 
 
-async def reject_register_row(datasette, actor, register_id: str, row_no: int,
-                              note: str):
+async def _declined(context, question: str, **details) -> str | None:
+    """Put a write in front of the person. JSON to return if they said no.
+
+    Call before any side effect: `ask_user` suspends the tool, and everything
+    above it runs again once they answer.
+    """
+    body = "".join(
+        f"<li><code>{html.escape(k)}</code>: {html.escape(str(v))}</li>"
+        for k, v in details.items() if v not in (None, ""))
+    if await context.ask_user(question, html=f"<ul>{body}</ul>"):
+        return None
+    return json.dumps({"declined": True,
+                       "reading": "The person said no. Nothing changed."})
+
+
+async def reject_register_row(datasette, actor, context, register_id: str,
+                              row_no: int, note: str):
     """Mark one register row as not to be used, with a reason."""
     actor_id = await _actor_id(datasette, actor)
     refusal = await _refused(
         datasette, actor, lambda store, viewer, who: _reg_admin(who))
     if refusal:
         return refusal
+    declined = await _declined(context, "Stop using this register row?",
+                               register=register_id, row=row_no, reason=note)
+    if declined:
+        return declined
 
     def run(store):
         return registers_mod.review_row(store, register_id, int(row_no),
@@ -434,7 +463,7 @@ async def reject_register_row(datasette, actor, register_id: str, row_no: int,
     }, default=str)
 
 
-async def record_comparison(datasette, actor, entity_id: str,
+async def record_comparison(datasette, actor, context, entity_id: str,
                             other_entity_id: str, status: str, rationale: str):
     """Write down what was decided about two pages, and why."""
     actor_id = await _actor_id(datasette, actor)
@@ -442,6 +471,17 @@ async def record_comparison(datasette, actor, entity_id: str,
                              _sees_pages(entity_id, other_entity_id))
     if refusal:
         return refusal
+
+    def names(store):
+        return [entities_mod.get_entity(store, page)["canonical_name"]
+                for page in (entity_id, other_entity_id)]
+
+    first, second = await _read(datasette, names)
+    declined = await _declined(context, "Record this comparison?",
+                               page=first, other_page=second,
+                               decision=status, reason=rationale)
+    if declined:
+        return declined
 
     def run(store):
         return entities_mod.review_resolution(
@@ -743,7 +783,8 @@ async def review_ontology(datasette, actor, status: str = "proposed",
     return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
-async def decide_ontology_candidate(datasette, actor, candidate_id: str,
+async def decide_ontology_candidate(datasette, actor, context,
+                                    candidate_id: str,
                                     decision: str, accepted_as: str = "",
                                     note: str = ""):
     """Record a person's decision about one proposed type, property or link."""
@@ -753,6 +794,11 @@ async def decide_ontology_candidate(datasette, actor, candidate_id: str,
         _admin_only(who, "Deciding what the ontology is"))
     if refusal:
         return refusal
+    declined = await _declined(context, "Record this ontology decision?",
+                               candidate=candidate_id, decision=decision,
+                               accept_as=accepted_as, note=note)
+    if declined:
+        return declined
 
     def run(store):
         return ontology_mod.review_candidate(
@@ -1006,6 +1052,54 @@ def _tools():
             fn=record,
         ),
     ]
+
+
+# Set at startup, for the hooks that are not told which Datasette they are in.
+_store_path: str | None = None
+
+
+@hookimpl
+def startup(datasette):
+    global _store_path
+    database = _database(datasette)
+    if database is not None:
+        _store_path = database.path
+
+
+#: What the chat is given by default. Every plugin adds tools, it passes thirty
+#: quickly, and a small local model picks worse from a long list.
+ESSENTIAL_TOOLS = frozenset({
+    "orpheus_find_entity", "orpheus_entity_page", "orpheus_connections",
+    "orpheus_passage", "orpheus_record", "orpheus_needs_review",
+    "list_databases_and_tables", "describe_table", "sql_query", "render_chart",
+})
+
+
+def _all_tools_wanted() -> bool:
+    from orpheus.store import connect
+
+    if _store_path is None:
+        return True
+    store = connect(_store_path, mode="read")
+    try:
+        return store.setting("chat_tools", "essential") == "all"
+    finally:
+        store.close()
+
+
+@hookimpl(specname="register_agent_tools", hookwrapper=True, optionalhook=True)
+def trim_agent_tools(datasette):
+    outcome = yield
+    if _database(datasette) is None or _all_tools_wanted():
+        return
+
+    def trimmed(result):
+        async def resolve():
+            tools = await await_me_maybe(result) or []
+            return [tool for tool in tools if tool.name in ESSENTIAL_TOOLS]
+        return resolve
+
+    outcome.force_result([trimmed(result) for result in outcome.get_result()])
 
 
 @hookimpl

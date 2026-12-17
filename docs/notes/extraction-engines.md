@@ -132,11 +132,11 @@ providers on the same corpus.
 
 ### `chat` — the same idea with no dependency
 
-Raw HTTP against any OpenAI-compatible endpoint — OpenRouter, Ollama, OpenAI —
-using nothing but the standard library:
+On the local tier, asks whichever model datasette-llm has for the `orpheus` job,
+so it needs Orpheus served by Datasette. On the cloud tier, raw HTTP against any
+OpenAI-compatible endpoint:
 
 ```
-local_base_url    http://localhost:11434/v1
 cloud_base_url    https://openrouter.ai/api/v1
 ```
 

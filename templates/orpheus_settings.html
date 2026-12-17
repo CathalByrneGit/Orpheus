@@ -1,0 +1,38 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+{% if note %}<p class="message-info">{{ note }}</p>{% endif %}
+
+<form class="o-settings" method="post">
+  <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+
+  <label for="s-engine">Extraction</label>
+  <select id="s-engine" name="extraction_engine">
+    <option value="auto"{% if settings.extraction_engine == "auto" %} selected{% endif %}>Auto</option>
+    {% for name, installed in settings.engines.items() %}
+    <option value="{{ name }}"{% if settings.extraction_engine == name %} selected{% endif %}{% if not installed %} disabled{% endif %}>
+      {{ "AI" if name == "chat" else "Rules" if name == "deterministic" else name }}{% if not installed %} (not installed){% endif %}</option>
+    {% endfor %}
+  </select>
+
+  <small>Models: <a href="{{ urls.path('/-/llama-server') }}">install and enable</a>, <a href="{{ urls.path('/-/llm') }}">choose per job</a>.</small>
+
+  <label for="s-cloud">Cloud models</label>
+  <select id="s-cloud" name="cloud_ai_policy">
+    {% set names = {"disabled": "Off", "per_user": "Allowed, opt in per document", "org_allow": "Allowed for the organisation, opt in per document"} %}
+    {% for policy in settings.cloud_policies %}
+    <option value="{{ policy }}"{% if settings.cloud_ai_policy == policy %} selected{% endif %}>{{ names.get(policy, policy) }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="s-tools">Chat tools</label>
+  <select id="s-tools" name="chat_tools">
+    <option value="essential"{% if settings.chat_tools == "essential" %} selected{% endif %}>Essential: documents, SQL, charts</option>
+    <option value="all"{% if settings.chat_tools == "all" %} selected{% endif %}>Everything the installed plugins offer</option>
+  </select>
+
+  <p><button type="submit" class="primary">Save</button></p>
+</form>
+{% endblock %}

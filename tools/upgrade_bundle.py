@@ -173,7 +173,7 @@ QUERIES = [
 # verbs become the tools an agent may call, generated from the bundle rather
 # than written twice. `implementation.kind = "http"` says they are reached
 # through the API, never as raw SQL -- which is the whole argument in
-# docs/datasette-ecosystem.md, expressed where a machine can read it.
+# docs/notes/datasette-ecosystem.md, expressed where a machine can read it.
 # ---------------------------------------------------------------------------
 
 REVIEWABLE = ["Contract", "Company", "Person", "Clause", "KeyDate",

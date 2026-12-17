@@ -36,7 +36,7 @@ internal database. They are outside `edit_history`, outside `orpheus export`,
 and outside the reach of `redact.py` — so prose a person *typed* quoting a
 document is not removed when that document is redacted. The reference pill
 breaks correctly, because it is resolved live; the paragraph around it does
-not. `docs/idea-space.md` says so plainly, because it is the kind of thing a
+not. `docs/notes/idea-space.md` says so plainly, because it is the kind of thing a
 deployment has to know before it starts keeping notes rather than after.
 
 Optional, like the agent and cron plugins: without `datasette-paper` installed

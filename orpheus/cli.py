@@ -441,7 +441,7 @@ def cmd_scheduled(args) -> int:
                       f"{', '.join(entry['needs'])}")
             print()
         print("\n  A schedule is declared in Datasette config, not here. "
-              "See docs/scheduled-tasks.md.")
+              "See docs/notes/scheduled-tasks.md.")
         return 0
 
     task = scheduled_mod.get(args.name)

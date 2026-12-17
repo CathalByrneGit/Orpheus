@@ -28,7 +28,7 @@ COPY orpheus/ orpheus/
 # the scheduler run inside the process that owns the database. Left out of the
 # default because datasette-cron is an alpha, and because a deployment that
 # schedules nothing should not carry a scheduler.
-# See docs/scheduled-tasks.md.
+# See docs/notes/scheduled-tasks.md.
 ARG ORPHEUS_EXTRAS=server
 RUN pip install --no-cache-dir ".[${ORPHEUS_EXTRAS}]"
 

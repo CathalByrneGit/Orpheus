@@ -1,145 +1,193 @@
-{% extends "base.html" %}
+{% extends "orpheus_base.html" %}
 {% block title %}{{ document.filename if document else "Document" }}{% endblock %}
 {% block content %}
-<p><a href="{{ urls.path('/-/orpheus') }}">&larr; Documents</a></p>
-
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
-{% if uploaded %}<p class="message-info">Ingested and extracted.</p>{% endif %}
+{% if uploaded %}<p class="message-info">Added and extracted.</p>{% endif %}
 
 {% if document %}
 <h1>{{ document.filename }}</h1>
 
 {% if document.redacted_at %}
-<p class="message-warning" style="border-left:3px solid #c00;padding-left:1em">
+<p class="message-warning">
   <strong>Redacted {{ document.redacted_at }}.</strong>
-  Everything read from this document was destroyed, and the file with it. The
-  row remains so the record of it does &mdash; and so does its place in the
-  audit trail below.<br>
-  <span style="color:#666">{{ document.redaction_note }}</span>
+  The file and everything read from it were destroyed. The record that it was here is kept.<br>
+  <span class="muted">{{ document.redaction_note }}</span>
 </p>
 {% endif %}
 
-<p style="color:#666">
-  {{ document.doc_type or "unclassified" }}
-  {%- if document.sector %} &middot; {{ document.sector }}{% endif %}
-  {%- if document.jurisdiction %} &middot; {{ document.jurisdiction }}{% endif %}
-  &middot; {{ document.n_pages }} page(s) &middot; {{ document.review_status }}
-</p>
-
-{% if not document.redacted_at %}
-<p>
-  {% if document.original and document.original.available %}
-  <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}">Open the original</a>
-  <span style="color:#666">&mdash; the file as it was uploaded, checked against
-  the hash every excerpt below was measured from
-  ({{ '%.0f'|format(document.original.byte_size / 1024) }} KB).</span>
-  <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}?download=1"
-     style="color:#666">Download</a>
-  {% elif document.original %}
-  <span class="message-warning">The original is not available:
-  {{ document.original.message }}</span>
+<div class="o-docbar">
+  <span class="muted">{{ document.doc_type or "unclassified" }}
+    {%- if document.sector %}, {{ document.sector }}{% endif %}
+    {%- if document.jurisdiction %}, {{ document.jurisdiction }}{% endif %},
+    {{ document.n_pages }} {{ "page" if document.n_pages == 1 else "pages" }}</span>
+  {% if not document.redacted_at %}
+    {% set original = urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') %}
+    {% if document.original and document.original.available %}
+    <a href="{{ original }}" title="The file as uploaded, checked against its recorded hash">Open the original</a>
+    <a href="{{ original }}?download=1">Download</a>
+    {% elif document.original %}
+    <span class="warn">The original is not available: {{ document.original.message }}</span>
+    {% endif %}
+    <a href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}">Read page by page</a>
+    {% if document.permissions and document.permissions.delete %}
+    <a class="bad" href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/redact') }}">Redact</a>
+    {% endif %}
   {% endif %}
-</p>
-
-<p>
-  <a href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}">Read it with the machine &rarr;</a>
-  <span style="color:#666">&mdash; a page at a time, offering what seems worth
-  recording. Nothing is stored until you say so.</span>
-</p>
-
-{% if document.permissions and document.permissions.delete %}
-<p style="color:#666">
-  <a href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/redact') }}"
-     style="color:#a00">Redact this document</a>
-  &mdash; destroy everything read from it and the file itself, keeping the
-  record that it was here. You will be shown what goes before anything does.
-</p>
-{% endif %}
-{% endif %}
+</div>
 
 {% for run in document.runs or [] %}
   {% if run.status == "partial" %}
-  <p class="message-warning" style="border-left:3px solid #d90;padding-left:1em">
-    The {{ run.tier }} model pass failed, so only what could be found without a
-    model is below. Re-running the {{ run.tier }} tier will try the model again;
-    nothing here is lost by doing so.<br>
-    <span style="color:#666">{{ run.error }}</span>
+  <p class="message-warning">
+    The {{ run.tier }} model pass failed, so only what could be found without a model is here.<br>
+    <span class="muted">{{ run.error }}</span>
   </p>
   {% elif run.status == "failed" %}
   <p class="message-error">The {{ run.tier }} extraction failed: {{ run.error }}</p>
   {% endif %}
 {% endfor %}
 
-{% if review %}
-<p>
-  <strong>{{ review.unconfirmed }}</strong> unconfirmed &middot;
-  {{ review.confirmed }} confirmed &middot;
-  {{ review.amended }} amended &middot;
-  {{ review.rejected }} rejected
-</p>
-{% endif %}
+{% if not document.redacted_at %}
+<div class="o-split">
+  <div class="o-source" id="o-source">
+    {% for p in pages %}
+    <div class="o-page" data-page="{{ p.page_no }}">
+      {% if pages|length > 1 %}<div class="o-pageno">Page {{ p.page_no }}</div>{% endif %}
+      <pre>{{ p.text or "" }}</pre>
+    </div>
+    {% else %}
+    <p class="muted">No text could be read from this document.</p>
+    {% endfor %}
+  </div>
 
-<h2>Extracted facts</h2>
-<p style="color:#666">
-  Every row below is a machine reading until a person says otherwise. Confirming
-  keeps the value and records that it was checked; amending replaces it and keeps
-  the original in the history; rejecting excludes it without deleting it.
-</p>
-
-{% for i in instances %}
-<div style="border:1px solid #ddd;padding:1em;margin-bottom:1em">
-  <p>
-    <strong>{{ i.type_id }}</strong>
-    &middot; {{ i.status }}
-    &middot; confidence {{ i.provenance_confidence }}
-  </p>
-
-  {% if i.excerpt %}
-  <blockquote style="color:#444;border-left:3px solid #ccc;padding-left:1em;margin-left:0">
-    {{ i.excerpt }}
-    {% if i.page_no %}<br>
-    {%- if document.original and document.original.available
-           and document.original.media_type == "application/pdf" %}
-    {# `#page=` is a PDF viewer convention, so it is only offered where it
-       means something. A link that silently opened page one would be worse
-       than the plain number. #}
-    <a style="color:#888"
-       href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}#page={{ i.page_no }}"
-       target="_blank" rel="noopener">page {{ i.page_no }} in the original</a>
-    {%- else %}<span style="color:#888">page {{ i.page_no }}</span>{% endif %}
-    {%- endif %}
-  </blockquote>
-  {% endif %}
-
-  <form action="{{ urls.path('/-/orpheus/review') }}" method="post">
-    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
-    <input type="hidden" name="instance_id" value="{{ i.instance_id }}">
-    <input type="hidden" name="document_id" value="{{ document.document_id }}">
-    <table class="rows-and-columns">
-      <tbody>
-      {% for key, value in i.properties.items() %}
-        {% if key not in ("document_id", "source", "confidence", "status",
-                          "amended_by", "amended_at", "created_at", "naive_key")
-              and value is not none %}
-        <tr>
-          <th style="text-align:left">{{ key }}</th>
-          <td><input type="text" name="change_{{ key }}" value="{{ value }}" style="width:26em"></td>
-        </tr>
-        {% endif %}
-      {% endfor %}
-      </tbody>
-    </table>
-    <p>
-      <input type="text" name="note" placeholder="why (optional)" style="width:22em">
-      <button type="submit" name="action" value="confirm">Confirm</button>
-      <button type="submit" name="action" value="amend">Save changes</button>
-      <button type="submit" name="action" value="reject">Reject</button>
+  <div>
+    <h2 style="margin-top:0">Extracted facts</h2>
+    {% if review %}
+    <p class="muted">
+      {{ review.unconfirmed }} unconfirmed, {{ review.confirmed }} confirmed,
+      {{ review.amended }} amended, {{ review.rejected }} rejected
     </p>
-  </form>
+    {% endif %}
+
+    {% set ns = namespace(opened=false) %}
+    <div class="o-facts">
+    {% for i in instances %}
+      {% set p = i.properties %}
+      {% set open = i.status == "unconfirmed" and not ns.opened %}
+      {% if open %}{% set ns.opened = true %}{% endif %}
+      <details class="o-fact{% if i.status == 'rejected' %} is-rejected{% endif %}" name="fact"
+               data-page="{{ i.page_no or '' }}"{% if open %} open{% endif %}>
+        <summary>
+          <span class="o-title">{{ p.name or p.raw_text or p.value or p.amount or ((i.excerpt or i.type_id)|truncate(90)) }}</span>
+          <span class="o-type">{{ i.type_id }}{% if i.page_no %}, page {{ i.page_no }}{% endif %}</span>
+          <span class="o-status {{ i.status }}">{{ i.status }}</span>
+        </summary>
+        <form action="{{ urls.path('/-/orpheus/review') }}" method="post">
+          <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+          <input type="hidden" name="instance_id" value="{{ i.instance_id }}">
+          <input type="hidden" name="document_id" value="{{ document.document_id }}">
+          {% if i.excerpt %}
+          <blockquote>{{ i.excerpt }}</blockquote>
+          {% if i.page_no and document.original and document.original.available
+                and document.original.media_type == "application/pdf" %}
+          {# `#page=` is a PDF viewer convention, so only offered for a PDF. #}
+          <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}#page={{ i.page_no }}"
+             target="_blank" rel="noopener">See page {{ i.page_no }} in the original</a>
+          {% endif %}
+          {% endif %}
+          <div class="o-fields">
+          {% for key, value in p.items() %}
+            {% if key not in ("document_id", "source", "confidence", "status",
+                              "amended_by", "amended_at", "created_at", "naive_key", "page_no")
+                  and not key.endswith("_instance_id") and value is not none %}
+            <label for="f-{{ i.instance_id }}-{{ key }}">{{ key|replace("_", " ")|capitalize }}</label>
+            <span><input type="hidden" name="was_{{ key }}" value="{{ value }}">
+              <input type="text" id="f-{{ i.instance_id }}-{{ key }}" name="change_{{ key }}" value="{{ value }}"></span>
+            {% endif %}
+          {% endfor %}
+          </div>
+          <div class="o-actions">
+            <input type="text" name="note" placeholder="Why (optional)" aria-label="Why (optional)">
+            <button type="submit" class="primary" name="action" value="confirm">Confirm</button>
+            <button type="submit" name="action" value="reject">Reject</button>
+          </div>
+        </form>
+      </details>
+    {% else %}
+      <p class="muted">Nothing has been extracted from this document.</p>
+    {% endfor %}
+    </div>
+  </div>
 </div>
-{% else %}
-<p>Nothing has been extracted from this document.</p>
-{% endfor %}
+
+<script>
+(function () {
+  "use strict";
+  var source = document.getElementById("o-source");
+
+  function clear() {
+    source.querySelectorAll("mark").forEach(function (m) {
+      var parent = m.parentNode;
+      parent.replaceChild(document.createTextNode(m.textContent), m);
+      parent.normalize();
+    });
+  }
+
+  // Find the excerpt in the page text, forgiving differences in whitespace,
+  // and mark it. Its own page first, then anywhere.
+  function show(fact) {
+    var quote = fact.querySelector("blockquote");
+    mark(quote ? quote.textContent : "", fact.dataset.page);
+  }
+
+  function mark(phrase, page, flags) {
+    clear();
+    var words = phrase.trim().split(/\s+/);
+    if (!words[0]) return;
+    var pattern = new RegExp(words.map(function (w) {
+      return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join("\\s+"), flags);
+    var pages = Array.from(source.querySelectorAll(".o-page"));
+    pages.sort(function (a, b) {
+      return (b.dataset.page === page) - (a.dataset.page === page);
+    });
+    for (var i = 0; i < pages.length; i++) {
+      var text = pages[i].querySelector("pre").firstChild;
+      var hit = text && pattern.exec(text.data);
+      if (!hit) continue;
+      var range = document.createRange();
+      range.setStart(text, hit.index);
+      range.setEnd(text, hit.index + hit[0].length);
+      var mark = document.createElement("mark");
+      range.surroundContents(mark);
+      source.scrollTop += mark.getBoundingClientRect().top
+        - source.getBoundingClientRect().top - source.clientHeight / 3;
+      return;
+    }
+  }
+
+  var find = new URLSearchParams(location.search).get("find");
+  var settled = !find;
+  setTimeout(function () { settled = true; });
+  document.querySelectorAll(".o-fact").forEach(function (fact) {
+    fact.addEventListener("toggle", function () {
+      // The fact that renders open fires `toggle` once on load.
+      if (!settled) return;
+      if (fact.open) show(fact);
+      else if (!document.querySelector(".o-fact[open]")) clear();
+    });
+    var button = fact.querySelector("button.primary");
+    fact.addEventListener("input", function () {
+      var edited = Array.from(fact.querySelectorAll("input[name^='change_']"))
+        .some(function (input) { return input.value !== input.defaultValue; });
+      button.textContent = edited ? "Save & confirm" : "Confirm";
+    });
+    if (fact.open && !find) show(fact);
+  });
+  // Arriving from search: show what was searched for, not the first fact.
+  if (find) mark(find, "", "i");
+})();
+</script>
+{% endif %}
 {% endif %}
 {% endblock %}
