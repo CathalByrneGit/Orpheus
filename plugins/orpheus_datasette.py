@@ -499,7 +499,7 @@ async def read_act(datasette, request):
             # correction, applied on the way in rather than as a second step.
             body["properties"] = {key[len("prop_"):]: value
                                   for key, value in form.items()
-                                  if key.startswith("prop_") and value != ""}
+                                  if key.startswith("prop_")}
         status, result = await _call(
             datasette, request, "POST",
             f"/suggestions/{suggestion_id}/{action}", body)
@@ -1541,6 +1541,28 @@ async def document_page(datasette, request):
     })
 
 
+def _edited_fields(form) -> dict:
+    """The `change_*` fields that differ from the `was_*` value they rendered with.
+
+    A blank is a change like any other: it is how a person deletes a value the
+    machine made up. Line breaks are ignored in the comparison because a text
+    input strips them, and would otherwise read as an edit nobody made. A post
+    with no `was_*` at all sends everything, and the core drops what matches.
+    """
+    def flat(value):
+        return value.replace("\r", "").replace("\n", "")
+
+    changes = {}
+    for key, value in form.items():
+        if not key.startswith("change_"):
+            continue
+        name = key[len("change_"):]
+        was = form.get("was_" + name)
+        if was is None or flat(value) != flat(was):
+            changes[name] = value
+    return changes
+
+
 async def review(datasette, request):
     """Confirm, amend or reject one instance."""
     if not request.actor:
@@ -1558,15 +1580,13 @@ async def review(datasette, request):
         return _redirect(datasette, target, error=f"Unknown action {action!r}.")
 
     body: dict = {"note": form.get("note") or None}
+    changes = _edited_fields(form)
+    # Confirming over an edit would record the machine's value as checked by
+    # the person who had just corrected it. The edit decides the verb.
+    if action == "confirm" and changes:
+        action = "amend"
     if action == "amend":
-        # Every rendered field comes back, changed or not; the core drops the
-        # ones that match what is stored and refuses an amendment that turns
-        # out to be empty, so there is no second opinion about it here. A blank
-        # field is skipped rather than sent: it means the person cleared the
-        # box, not that they meant to store an empty string.
-        body["changes"] = {key[len("change_"):]: value
-                           for key, value in form.items()
-                           if key.startswith("change_") and value != ""}
+        body["changes"] = changes
 
     status, result = await _call(datasette, request, "POST",
                                  f"/instances/{instance_id}/{action}", body)

@@ -124,7 +124,8 @@
               and value is not none %}
         <tr>
           <th style="text-align:left">{{ key }}</th>
-          <td><input type="text" name="change_{{ key }}" value="{{ value }}" style="width:26em"></td>
+          <td><input type="hidden" name="was_{{ key }}" value="{{ value }}">
+              <input type="text" name="change_{{ key }}" value="{{ value }}" style="width:26em"></td>
         </tr>
         {% endif %}
       {% endfor %}

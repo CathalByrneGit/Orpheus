@@ -96,6 +96,10 @@ def amend_instance(store: Store, instance_id: str, changes: dict, actor_id: str,
 
     before = read_instance(store, location["table_name"], instance_id)
 
+    # A cleared box is "there is no value here", which is NULL rather than "".
+    changes = {key: (None if value == "" else value)
+               for key, value in changes.items()}
+
     # An "amendment" that changes nothing is not an amendment. Recording it as
     # one would flip source to `human` and status to `amended` on a value the
     # machine got right, so the row would claim a person supplied what a person

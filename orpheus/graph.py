@@ -43,6 +43,7 @@ import random
 from collections import defaultdict, deque
 from typing import Any
 
+from .entities import unlinked_mentions
 from .store import Store
 from .utils import OrpheusError
 
@@ -186,10 +187,10 @@ def coverage(store: Store) -> dict:
         "JOIN entity_mentions tm ON tm.instance_id = e.to_instance_id "
         "  AND tm.unlinked_at IS NULL "
         f"WHERE e.status NOT IN ({marks})", EXCLUDED) or 0
-    unlinked = store.scalar(
-        "SELECT COUNT(*) FROM instance_index i "
-        "LEFT JOIN entity_mentions m ON m.instance_id = i.instance_id "
-        "  AND m.unlinked_at IS NULL WHERE m.instance_id IS NULL") or 0
+    # The same definition the wiki queue uses. Counting every instance here
+    # included dates and amounts, which never get a page, so this page reported
+    # a backlog the wiki page said did not exist.
+    unlinked = len(unlinked_mentions(store, limit=1_000_000))
 
     # An edge can only ever reach the graph if both its endpoints are the kind
     # of thing that gets a page. A relation from a contract to one of its
