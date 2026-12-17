@@ -37,7 +37,8 @@ from .align import align
 from .store import Store
 from .utils import OrpheusError
 
-TIMEOUT = 180
+# Generous: a local model on a laptop, loading for the first time, is slow.
+TIMEOUT = 480
 
 _ENGINES: dict[str, Callable[..., dict]] = {}
 
@@ -77,7 +78,11 @@ def resolve_engine(store: Store | None, requested: str | None = None) -> str:
     rather than by cost: a deployment that installed a heavier engine did so on
     purpose.
     """
-    name = requested or (store.setting("extraction_engine", "auto") if store else "auto")
+    # The upload form posts "auto" explicitly, and that must mean the same as
+    # saying nothing: use what the deployment configured, if it configured one.
+    name = requested or "auto"
+    if name == "auto" and store:
+        name = store.setting("extraction_engine", "auto")
     if name != "auto":
         if name not in _ENGINES:
             raise OrpheusError(
@@ -478,8 +483,7 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
 
     if tier == "cloud":
         llm.assert_cloud_allowed(store, opt_in=opt_in, actor_id=actor_id)
-    config = llm.model_config(store, tier)
-    base_url = config.get("base_url") or _default_base_url(store, tier)
+    base_url, config = _local_endpoint(store, tier, llm.model_config(store, tier))
 
     schema_lines = []
     for type_id, props in _extractable_types(bundle):
@@ -516,7 +520,7 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
     # record at all -- it is a wrong answer to "did this document's text leave
     # the building, and what happened to it".
     try:
-        content = _post_chat(base_url, config.get("api_key"), payload)
+        content = _send_chat(base_url, config, payload, tier)
     except BaseException as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     finally:
@@ -542,7 +546,40 @@ def _default_base_url(store: Store | None, tier: str) -> str:
     return os.environ.get("ORPHEUS_CHAT_BASE_URL", "https://openrouter.ai/api/v1")
 
 
-def _post_chat(base_url: str, api_key: str | None, payload: dict) -> str:
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A model server must not be able to forward document text elsewhere."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirects)
+
+
+def _local_endpoint(store: Store | None, tier: str, config: dict) -> tuple[str, dict]:
+    """Where a chat call goes. A model file chosen in Settings wins."""
+    if tier == "local" and store is not None:
+        name = store.setting("local_model_file", "")
+        if name:
+            return "", {**config, "model_id": name, "provider": "llama.cpp"}
+    return config.get("base_url") or _default_base_url(store, tier), config
+
+
+def _send_chat(base_url: str, config: dict, payload: dict, tier: str) -> str:
+    if config.get("provider") == "llama.cpp":
+        from . import localmodel
+        return localmodel.run(
+            config["model_id"],
+            lambda url, key: _post_chat(url, key, payload, tier))
+    return _post_chat(base_url, config.get("api_key"), payload, tier)
+
+
+def _post_chat(base_url: str, api_key: str | None, payload: dict,
+               tier: str = "cloud") -> str:
+    if tier == "local":
+        # JSON extraction does not want reasoning first. llama.cpp honours
+        # this per request; servers that do not know it ignore it.
+        payload = {**payload, "chat_template_kwargs": {"enable_thinking": False}}
     request = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(payload).encode(),
@@ -550,9 +587,13 @@ def _post_chat(base_url: str, api_key: str | None, payload: dict) -> str:
                  **({"Authorization": f"Bearer {api_key}"} if api_key else {})},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with _opener.open(request, timeout=TIMEOUT) as response:
         body = json.loads(response.read().decode())
-    return body["choices"][0]["message"]["content"] or ""
+    content = body["choices"][0]["message"]["content"] or ""
+    if not content.strip():
+        # Otherwise it parses as "read the document and found nothing".
+        raise OrpheusError("The model returned an empty reply.")
+    return content
 
 
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
@@ -843,13 +884,14 @@ def ask(*, store: Store, system: str, text: str, purpose: str, engine: str,
             provider = "llm"
             content = _ask_llm(system, text, model_id, config)
         else:
-            base_url = config.get("base_url") or _default_base_url(store, tier)
-            content = _post_chat(base_url, config.get("api_key"), {
+            base_url, config = _local_endpoint(store, tier, config)
+            provider, model_id = config["provider"], config["model_id"]
+            content = _send_chat(base_url, config, {
                 "model": config["model_id"],
                 "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": text}],
                 "temperature": 0,
-            })
+            }, tier)
     except BaseException as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     finally:

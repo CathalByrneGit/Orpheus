@@ -143,7 +143,10 @@ def build_config(bundle: dict, database_name: str = "orpheus",
             "database": database_name,
             "storage_root": storage_root,
             "max_file_size": max_file_size,
-        }},
+        },
+            # Its default keeps two models in memory.
+            "datasette-llama-server": {"args": ["--models-max", "1"]},
+        },
         "databases": {database_name: {
             # The single invariant this whole design rests on is that nothing
             # writes except through `orpheus` core functions. A direct INSERT
@@ -156,7 +159,11 @@ def build_config(bundle: dict, database_name: str = "orpheus",
             #
             # This does not restrict Orpheus. The plugin writes by calling the
             # core in-process, not by executing SQL through Datasette.
-            "permissions": {"execute-write-sql": False},
+            # Datasette's row editor and JSON write API are gated separately
+            # from SQL, so each has to be named.
+            "permissions": {action: False for action in (
+                "execute-write-sql", "insert-row", "update-row", "delete-row",
+                "create-table", "alter-table", "drop-table")},
             "tables": {
                 "actor_tokens": {"allow": False},
             # The wiki's index needs no code: Datasette renders `entities`
@@ -242,7 +249,9 @@ def serve_command(db_path: str = "data/orpheus.sqlite",
     parts = ["datasette serve"]
     if immutable:
         parts.append("--immutable")
-    parts += [db_path, f"--metadata {metadata_path}", f"--config {config_path}"]
+    # On disk, or chat history, apps and stored secrets are gone at each restart.
+    parts += [db_path, f"--internal {Path(db_path).with_name('internal.db')}",
+              f"--metadata {metadata_path}", f"--config {config_path}"]
     if ui:
         parts.append("--plugins-dir plugins --template-dir templates")
     parts += [f"--port {port}",

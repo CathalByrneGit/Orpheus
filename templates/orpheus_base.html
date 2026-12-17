@@ -28,7 +28,20 @@
         <a href="{{ urls.path('/-/') }}">Data (Datasette)</a>
       </div>
     </details>
+    {% if orpheus_chat %}{{ item('/-/agent', 'Chat') }}{% endif %}
+    {{ item('/-/orpheus/settings', 'Settings') }}
   </div>
+  <form class="o-search" role="search" action="{{ urls.path('/-/orpheus/search') }}">
+    <input type="search" name="q" placeholder="Search  /" aria-label="Search" value="{{ results.q if results is defined else '' }}">
+  </form>
+  <script>
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    document.querySelector(".o-search input").focus();
+  });
+  </script>
   {% include "_app_menu.html" ignore missing %}
 </div>
 {% endblock %}

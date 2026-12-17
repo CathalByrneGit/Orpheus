@@ -63,3 +63,38 @@ Under **More**:
 
 Longer worked examples on two real corpora are in the
 [case studies](notes/case-studies.md) (screenshots there show the older UI).
+
+## Search
+
+Press `/` or use the box in the top bar. It finds wiki pages, file names and
+words inside documents you can see.
+
+## Settings
+
+Administrators only. Under **Settings**, set the extraction engine to `chat` and
+pick a model: Orpheus lists the GGUF files already on your computer and starts
+llama.cpp for the one you choose. Or leave the model unset and give the address
+of a server you run yourself.
+
+## Chat
+
+Install with `pip install -e '.[agent]'`. Once a local model is set in Settings,
+open a document, choose **Read page by page**, and ask about the page. The chat
+uses that same model. It can read, and it asks you before it records anything.
+
+**Chat** in the top bar is the general Datasette agent: ask questions across
+all the tables and it writes and runs read-only SQL. Administrators only.
+
+## Plugins
+
+`pip install -e '.[agent,plugins]'` adds:
+
+- **Charts** at the top of any table or query page.
+- **Apps** (`/-/apps`): small dashboards built by hand or by the chat. An app sees what the person viewing it may see.
+- **Local model server** (`/-/llama-server`): download and manage llama.cpp models.
+- **Secrets** (`/-/secrets`): encrypted API keys. Needs an [encryption key](https://github.com/datasette/datasette-secrets).
+- **Bluesky sign-in** (`/-/atproto`): lets in only the DIDs listed under
+  `bluesky_allow` in the `orpheus-datasette` plugin config.
+
+Start Datasette with `--internal data/internal.db`, or apps and chat history are
+lost on restart (`orpheus serve` does this).

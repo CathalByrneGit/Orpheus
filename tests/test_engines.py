@@ -692,7 +692,7 @@ def test_a_failed_question_is_still_recorded_as_having_been_asked(store,
     the same when the call came back an error."""
     from orpheus import engines
 
-    def explode(base_url, api_key, payload):
+    def explode(base_url, api_key, payload, tier):
         raise RuntimeError("upstream said no")
 
     monkeypatch.setattr(engines, "_post_chat", explode)
@@ -705,3 +705,9 @@ def test_a_failed_question_is_still_recorded_as_having_been_asked(store,
     # System prompt included. A budget that counted only half of every call
     # would be wrong in the direction that matters.
     assert call["prompt_chars"] == len("sys") + len("body")
+
+
+@pytest.mark.parametrize("requested", [None, "", "auto"])
+def test_auto_uses_the_engine_the_store_is_configured_for(store, requested):
+    store.set_setting("extraction_engine", "chat")
+    assert engines.resolve_engine(store, requested) == "chat"

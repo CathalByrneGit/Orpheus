@@ -1,0 +1,33 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<h1>Search</h1>
+{% if not results.q %}
+<p class="muted">Type a company, a person, or any words from a document.</p>
+{% elif not (results.pages or results.documents or results.text) %}
+<p class="muted">Nothing found for &ldquo;{{ results.q }}&rdquo;.</p>
+{% endif %}
+
+{% for heading, hits in (("Wiki", results.pages), ("Documents", results.documents)) %}
+{% if hits %}
+<h2>{{ heading }}</h2>
+<div class="o-hits">
+  {% for hit in hits %}
+  <a href="{{ urls.path(hit.href) }}">{{ hit.label }}<span class="muted">{{ hit.detail }}</span></a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endfor %}
+
+{% if results.text %}
+<h2>In documents</h2>
+<div class="o-hits">
+  {% for hit in results.text %}
+  <a href="{{ urls.path('/-/orpheus/document/' + hit.document_id) }}?find={{ results.q|urlencode }}">
+    {{ hit.filename }}, page {{ hit.page_no }}
+    <span class="o-quote">&hellip;{{ hit.before }}<mark>{{ hit.match }}</mark>{{ hit.after }}&hellip;</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

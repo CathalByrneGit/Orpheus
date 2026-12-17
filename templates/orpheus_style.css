@@ -9,7 +9,7 @@ body.orph {
   background: var(--o-desk); color: var(--o-ink);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-.orph header.hd { background: var(--o-paper); border-bottom: 1px solid var(--o-rule); padding: 0; color: var(--o-ink); }
+.orph header.hd { background: var(--o-paper); border-bottom: 1px solid var(--o-rule); padding: 0; color: var(--o-ink); overflow: visible; }
 .orph header.hd nav { display: block; }
 .o-bar { display: flex; align-items: center; gap: 1.75rem; padding: 0 1.25rem; min-height: 48px; }
 .orph header.hd a.o-mark { color: var(--o-pine); font: 600 19px/1 var(--o-doc); text-decoration: none; }
@@ -103,3 +103,21 @@ body.orph {
   .o-bar { flex-wrap: wrap; gap: .25rem .75rem; padding: .4rem .75rem; }
   .o-nav { order: 3; flex-basis: 100%; flex-wrap: wrap; }
 }
+
+/* Search and settings */
+.o-search { margin: 0; }
+.orph header.hd .o-search input { font: inherit; width: 13rem; box-sizing: border-box; padding: .35rem .6rem; color: var(--o-ink); background: var(--o-desk); border: 1px solid transparent; border-radius: 6px; }
+.orph header.hd .o-search input:focus { background: var(--o-paper); border-color: var(--o-pine); outline: none; }
+.o-hits { display: grid; gap: .5rem; }
+.orph .content .o-hits a { display: grid; gap: .2rem; padding: .55rem .75rem; background: var(--o-paper); border: 1px solid var(--o-rule); border-radius: 8px; text-decoration: none; }
+.orph .content .o-hits a:hover { border-color: var(--o-pine); }
+.o-hits .muted { font-size: .83rem; }
+.o-quote { font-family: var(--o-doc); color: var(--o-ink); overflow-wrap: anywhere; }
+.o-quote mark { background: var(--o-marker); color: inherit; }
+.o-settings { display: grid; gap: .4rem; max-width: 36rem; }
+.o-settings label { font-weight: 500; margin-top: 1rem; }
+.o-settings small { color: var(--o-muted); }
+.o-settings p { margin-top: 1rem !important; }
+.o-row { display: flex; gap: .4rem; }
+.o-row input { flex: 1; min-width: 0; }
+@media (max-width: 70rem) { .o-bar { flex-wrap: wrap; } .o-search { order: 4; flex-basis: 100%; padding-bottom: .5rem; } .orph header.hd .o-search input { width: 100%; } }

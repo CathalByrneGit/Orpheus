@@ -136,16 +136,20 @@
   // Find the excerpt in the page text, forgiving differences in whitespace,
   // and mark it. Its own page first, then anywhere.
   function show(fact) {
-    clear();
     var quote = fact.querySelector("blockquote");
-    var words = quote ? quote.textContent.trim().split(/\s+/) : [];
+    mark(quote ? quote.textContent : "", fact.dataset.page);
+  }
+
+  function mark(phrase, page, flags) {
+    clear();
+    var words = phrase.trim().split(/\s+/);
     if (!words[0]) return;
     var pattern = new RegExp(words.map(function (w) {
       return w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }).join("\\s+"));
+    }).join("\\s+"), flags);
     var pages = Array.from(source.querySelectorAll(".o-page"));
     pages.sort(function (a, b) {
-      return (b.dataset.page === fact.dataset.page) - (a.dataset.page === fact.dataset.page);
+      return (b.dataset.page === page) - (a.dataset.page === page);
     });
     for (var i = 0; i < pages.length; i++) {
       var text = pages[i].querySelector("pre").firstChild;
@@ -162,8 +166,13 @@
     }
   }
 
+  var find = new URLSearchParams(location.search).get("find");
+  var settled = !find;
+  setTimeout(function () { settled = true; });
   document.querySelectorAll(".o-fact").forEach(function (fact) {
     fact.addEventListener("toggle", function () {
+      // The fact that renders open fires `toggle` once on load.
+      if (!settled) return;
       if (fact.open) show(fact);
       else if (!document.querySelector(".o-fact[open]")) clear();
     });
@@ -173,8 +182,10 @@
         .some(function (input) { return input.value !== input.defaultValue; });
       button.textContent = edited ? "Save & confirm" : "Confirm";
     });
-    if (fact.open) show(fact);
+    if (fact.open && !find) show(fact);
   });
+  // Arriving from search: show what was searched for, not the first fact.
+  if (find) mark(find, "", "i");
 })();
 </script>
 {% endif %}
