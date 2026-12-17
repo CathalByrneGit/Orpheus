@@ -25,3 +25,21 @@ def store(tmp_path):
 @pytest.fixture
 def db_path(tmp_path):
     return tmp_path / "orpheus.sqlite"
+
+
+def use_local_model(store, base_url: str) -> None:
+    """Stand in for datasette-llm: the local model is an HTTP stub at `base_url`."""
+    from orpheus import engines, localmodel
+
+    class Stub:
+        def model_id(self):
+            return "stub"
+
+        def ask(self, system, text):
+            return engines._post_chat(base_url, None, {
+                "model": "stub",
+                "messages": [{"role": "system", "content": system},
+                             {"role": "user", "content": text}],
+                "temperature": 0}, "local")
+
+    localmodel.install(store.path, Stub())

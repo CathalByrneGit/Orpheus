@@ -8,30 +8,16 @@
 <form class="o-settings" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
 
-  <label for="s-engine">Extraction engine</label>
+  <label for="s-engine">Extraction</label>
   <select id="s-engine" name="extraction_engine">
     <option value="auto"{% if settings.extraction_engine == "auto" %} selected{% endif %}>Auto</option>
     {% for name, installed in settings.engines.items() %}
     <option value="{{ name }}"{% if settings.extraction_engine == name %} selected{% endif %}{% if not installed %} disabled{% endif %}>
-      {{ "chat (llama.cpp, Ollama, any OpenAI-compatible server)" if name == "chat" else name }}{% if not installed %} (not installed){% endif %}</option>
+      {{ "AI" if name == "chat" else "Rules" if name == "deterministic" else name }}{% if not installed %} (not installed){% endif %}</option>
     {% endfor %}
   </select>
 
-  <label for="s-model">Local model</label>
-  <select id="s-model" name="local_model_file">
-    <option value="">Use a server I run myself (address below)</option>
-    {% for name in settings.models %}
-    <option value="{{ name }}"{% if settings.local_model_file == name %} selected{% endif %}>{{ name }}</option>
-    {% endfor %}
-  </select>
-  <small>Download and enable models on the <a href="{{ urls.path('/-/llama-server') }}">local model server</a> page. Set the engine to chat.</small>
-
-  <label for="s-url">Server address</label>
-  <span class="o-row">
-    <input id="s-url" type="text" name="local_base_url" value="{{ settings.local_base_url }}" placeholder="http://127.0.0.1:8080/v1">
-    <button type="submit" name="action" value="check">Test connection</button>
-  </span>
-  <small>Document text is sent here without a cloud opt-in, so only use a server you trust.</small>
+  <small>Models: <a href="{{ urls.path('/-/llama-server') }}">install and enable</a>, <a href="{{ urls.path('/-/llm') }}">choose per job</a>.</small>
 
   <label for="s-cloud">Cloud models</label>
   <select id="s-cloud" name="cloud_ai_policy">
@@ -47,6 +33,6 @@
     <option value="all"{% if settings.chat_tools == "all" %} selected{% endif %}>Everything the installed plugins offer</option>
   </select>
 
-  <p><button type="submit" class="primary" name="action" value="save">Save</button></p>
+  <p><button type="submit" class="primary">Save</button></p>
 </form>
 {% endblock %}

@@ -34,23 +34,22 @@ def test_wildcards_are_searched_for_literally(world):  # noqa: F811
 
 
 @pytest.mark.parametrize("call, path", [
-    (get, "/settings"), (post, "/settings"), (post, "/settings/check")])
+    (get, "/settings"), (post, "/settings")])
 def test_settings_are_for_administrators(world, call, path):  # noqa: F811
-    status, _ = call(world, "stranger", path, local_base_url="http://elsewhere.example")
+    status, _ = call(world, "stranger", path, cloud_ai_policy="org_allow")
     assert status == 403
-    assert world["store"].setting("local_base_url", None) is None
+    assert world["store"].setting("cloud_ai_policy", None) != "org_allow"
 
 
 def test_an_administrator_can_point_at_a_local_server(world):  # noqa: F811
-    status, saved = post(world, "root", "/settings", extraction_engine="chat",
-                         local_base_url="http://127.0.0.1:8080/v1/")
+    status, saved = post(world, "root", "/settings", extraction_engine="chat")
     assert status == 200
-    assert saved["local_base_url"] == "http://127.0.0.1:8080/v1"
+    assert saved["extraction_engine"] == "chat"
     assert world["store"].setting("extraction_engine") == "chat"
 
 
 @pytest.mark.parametrize("bad", [
-    {"local_base_url": "file:///etc/passwd"},
+    {"cloud_ai_policy": "whenever"},
     {"extraction_engine": "nonsense"},
     {"cloud_ai_policy": "sure"},
 ])
@@ -59,13 +58,6 @@ def test_a_bad_value_saves_nothing(world, bad):  # noqa: F811
                      **{"extraction_engine": "chat", **bad})
     assert status == 400
     assert world["store"].setting("extraction_engine", None) is None
-
-
-def test_a_model_that_is_not_enabled_cannot_be_chosen(world, monkeypatch):  # noqa: F811
-    from orpheus import localmodel
-    monkeypatch.setattr(localmodel, "models", lambda: ["gemma"])
-    status, _ = post(world, "root", "/settings", local_model_file="../../bin/sh")
-    assert status == 400
 
 
 def _serve(handler):
@@ -133,54 +125,9 @@ def test_an_empty_reply_is_an_error_and_thinking_is_off():
         server.shutdown()
 
 
-class _Manager:
-    """The parts of datasette-llama-server's manager that Orpheus uses."""
-
-    def __init__(self):
-        from types import SimpleNamespace
-        self.events = []
-        self._conn = SimpleNamespace(api_base="http://127.0.0.1:1234/v1", api_key="k")
-
-    def llm_models(self):
-        from types import SimpleNamespace
-        return [SimpleNamespace(router_model_id="gemma")]
-
-    def current_connection(self):
-        return self._conn
-
-    def prompt_started(self, name):
-        self.events.append(("started", name))
-
-    def prompt_finished(self, name):
-        self.events.append(("finished", name))
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_request_goes_to_the_managed_server_and_is_marked_in_use(monkeypatch, fails):
-    from orpheus import engines, localmodel
-    manager = _Manager()
-    monkeypatch.setattr(localmodel, "_manager", lambda: manager)
-
-    def post(url, key, payload, tier):
-        assert (url, key) == ("http://127.0.0.1:1234/v1", "k")
-        assert manager.events == [("started", "gemma")]
-        if fails:
-            raise ConnectionError("gone")
-        return "ok"
-
-    monkeypatch.setattr(engines, "_post_chat", post)
-    config = {"provider": "llama.cpp", "model_id": "gemma"}
-    if fails:
-        with pytest.raises(ConnectionError):
-            engines._send_chat("", config, {}, "local")
-    else:
-        assert engines._send_chat("", config, {}, "local") == "ok"
-    assert manager.events == [("started", "gemma"), ("finished", "gemma")]
-
-
-def test_without_datasette_the_error_says_what_to_do(monkeypatch):
+def test_without_datasette_there_is_no_local_model(world):  # noqa: F811
     from orpheus import localmodel
     from orpheus.utils import OrpheusError
-    monkeypatch.setattr(localmodel, "_manager", lambda: None)
-    with pytest.raises(OrpheusError, match="server address in Settings"):
-        localmodel.connection("gemma")
+    assert localmodel.model_id(world["store"]) is None
+    with pytest.raises(OrpheusError, match="served by Datasette"):
+        localmodel.ask(world["store"], "system", "text")

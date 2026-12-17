@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+from conftest import use_local_model
 from orpheus import engines, llm
 from orpheus.align import (MATCH_EXACT, MATCH_FUZZY, MATCH_LESSER, UNGROUNDED,
                            align)
@@ -125,7 +126,7 @@ def chat_server():
 def test_the_chat_engine_reaches_an_openai_compatible_endpoint(seeded, chat_server):
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
-    store.set_setting("local_base_url", chat_server)
+    use_local_model(store, chat_server)
     _StubHandler.reply = json.dumps({"extractions": [
         {"type": "Company", "excerpt": "Ardmore Digital Limited",
          "properties": {"name": "Ardmore Digital Limited"}},
@@ -148,7 +149,7 @@ def test_a_model_that_invents_a_quotation_is_scored_down_not_believed(
         seeded, chat_server):
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
-    store.set_setting("local_base_url", chat_server)
+    use_local_model(store, chat_server)
     _StubHandler.reply = json.dumps({"extractions": [
         {"type": "Company", "excerpt": "Northwind Trading Limited",
          "properties": {"name": "Northwind Trading Limited"}},
@@ -164,7 +165,7 @@ def test_a_model_that_invents_a_quotation_is_scored_down_not_believed(
 def test_a_fenced_reply_is_still_parsed(seeded, chat_server):
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
-    store.set_setting("local_base_url", chat_server)
+    use_local_model(store, chat_server)
     _StubHandler.reply = (
         'Sure! Here is the JSON:\n```json\n'
         '{"extractions": [{"type": "Contract", "excerpt": "SERVICES AGREEMENT"}]}\n'
@@ -176,7 +177,7 @@ def test_a_fenced_reply_is_still_parsed(seeded, chat_server):
 def test_the_call_is_audited_even_when_the_endpoint_fails(seeded):
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
-    store.set_setting("local_base_url", "http://127.0.0.1:9")   # nothing listens
+    use_local_model(store, "http://127.0.0.1:9")   # nothing listens
     with pytest.raises(OrpheusError, match="Extraction failed"):
         populate(store, document_id, tier="local")
 
@@ -201,6 +202,7 @@ def test_a_backend_that_aborts_the_interpreter_is_still_audited(seeded, monkeypa
 
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
+    use_local_model(store, "http://127.0.0.1:9")
 
     class Panic(BaseException):
         pass
@@ -215,6 +217,16 @@ def test_a_backend_that_aborts_the_interpreter_is_still_audited(seeded, monkeypa
     calls = store.query("SELECT error FROM llm_calls")
     assert len(calls) == 1
     assert "the backend aborted" in calls[0]["error"]
+
+
+def test_a_deployment_that_names_an_ollama_uses_it(seeded, chat_server, monkeypatch):
+    store, document_id = seeded
+    store.set_setting("extraction_engine", "chat")
+    monkeypatch.setenv("ORPHEUS_OLLAMA_HOST", chat_server.removesuffix("/v1"))
+    _StubHandler.reply = json.dumps({"extractions": [
+        {"type": "Contract", "excerpt": "SERVICES AGREEMENT"}]})
+    result = populate(store, document_id, tier="local")
+    assert [e["type_id"] for e in result["entities"]] == ["Contract"]
 
 
 def test_the_cloud_gate_still_applies_to_the_chat_engine(seeded, chat_server):
@@ -450,7 +462,7 @@ def test_the_reported_send_mode_matches_what_is_actually_sent(seeded):
 def test_extraction_records_that_it_sent_the_whole_document(seeded, chat_server):
     store, document_id = seeded
     store.set_setting("extraction_engine", "chat")
-    store.set_setting("local_base_url", chat_server)
+    use_local_model(store, chat_server)
     populate(store, document_id, tier="local")
 
     row = store.one("SELECT excerpt_only, prompt_chars FROM llm_calls")
@@ -696,6 +708,7 @@ def test_a_failed_question_is_still_recorded_as_having_been_asked(store,
         raise RuntimeError("upstream said no")
 
     monkeypatch.setattr(engines, "_post_chat", explode)
+    use_local_model(store, "http://127.0.0.1:9")
     with pytest.raises(OrpheusError):
         engines.ask(store=store, system="sys", text="body", purpose="survey",
                     engine="chat", tier="local", opt_in=False, actor_id=None)

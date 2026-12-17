@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import use_local_model
 import orpheus.bundle as bundle_mod
 from orpheus.audit import row_history
 from orpheus.classify import classify, classify_prompt, confirm_classification
@@ -49,8 +50,7 @@ def model_server(store):
     server = HTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     store.set_setting("extraction_engine", "chat", None)
-    store.set_setting("local_base_url",
-                      f"http://127.0.0.1:{server.server_port}/v1", None)
+    use_local_model(store, f"http://127.0.0.1:{server.server_port}/v1")
     store.conn.commit()
     try:
         yield

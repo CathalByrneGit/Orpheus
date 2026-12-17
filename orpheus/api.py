@@ -242,8 +242,7 @@ def capabilities(store, **_):
         "cloud": llm.cloud_policy(store),
         "extraction_engines": engines.available_engines(),
         # Whether, not which: enough for a page to decide to offer a chat.
-        "local_model_configured": bool(store.setting("local_model_file", "")
-                                       or store.setting("local_base_url", "")),
+        "local_model_configured": bool(localmodel.model_id(store)),
         "bundle": _bundle_summary(active),
         "confidence_rubric": rubric.CONFIDENCE,
     }
@@ -1670,8 +1669,7 @@ def get_search(store, actor, body, **_):
 
 
 def _require_settings_admin(actor) -> None:
-    # Whoever sets the model server's address decides where document text is
-    # sent, so reading and changing these is an administrator's.
+    # These decide whether document text may go to a cloud model.
     if not actor.get("is_admin"):
         raise PermissionDenied("Settings are for administrators.")
 
@@ -1680,24 +1678,11 @@ def _settings(store) -> dict:
     from . import engines
     return {
         "extraction_engine": store.setting("extraction_engine", "auto"),
-        "local_base_url": store.setting("local_base_url", ""),
-        "local_model_file": store.setting("local_model_file", ""),
-        "models": localmodel.models(),
         "cloud_ai_policy": store.setting("cloud_ai_policy", "disabled"),
         "chat_tools": store.setting("chat_tools", "essential"),
         "engines": engines.available_engines(),
         "cloud_policies": list(CLOUD_POLICIES),
     }
-
-
-def _model_server_url(value) -> str:
-    url = (value or "").strip().rstrip("/")
-    if url:
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ApiError(400, "The model server must be an http:// or https:// "
-                                "address, like http://127.0.0.1:8080/v1")
-    return url
 
 
 @route("GET", "/settings")
@@ -1716,14 +1701,6 @@ def post_settings(store, actor, body, **_):
         if engine != "auto" and engine not in engines.engine_names():
             raise ApiError(400, f"Unknown extraction engine {engine!r}.")
         new["extraction_engine"] = engine
-    if "local_base_url" in body:
-        new["local_base_url"] = _model_server_url(body["local_base_url"])
-    if "local_model_file" in body:
-        name = body["local_model_file"]
-        if name and name not in localmodel.models():
-            raise ApiError(400, f"The model {name!r} is not enabled on the "
-                                "local model server.")
-        new["local_model_file"] = name
     if "cloud_ai_policy" in body:
         if body["cloud_ai_policy"] not in CLOUD_POLICIES:
             raise ApiError(400, f"Unknown cloud policy {body['cloud_ai_policy']!r}.")
@@ -1745,21 +1722,6 @@ def post_settings(store, actor, body, **_):
                         previous={key: before[key]}, new={key: value},
                         actor_id=_actor_id(actor))
     return _settings(store)
-
-
-@route("POST", "/settings/check")
-def post_settings_check(store, actor, body, **_):
-    """Ask a model server what it is serving. Sends no document text."""
-    _require_settings_admin(actor)
-    url = _model_server_url(body.get("local_base_url"))
-    if not url:
-        raise ApiError(400, "Enter the model server's address first.")
-    try:
-        with urllib.request.urlopen(url + "/models", timeout=5) as response:
-            models = [m["id"] for m in json.load(response)["data"]]
-    except Exception as exc:  # noqa: BLE001 - reported to the administrator
-        raise ApiError(502, f"Could not reach a model server there: {exc}") from exc
-    return {"models": models}
 
 
 @route("GET", "/grounding")

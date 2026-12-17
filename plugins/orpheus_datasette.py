@@ -446,8 +446,7 @@ def _chat_passage(text: str) -> dict:
 async def _agent_available(datasette, actor, capabilities: dict) -> bool:
     """Would a chat opened by this person work?
 
-    Three things: datasette-agent is installed, a local model has been chosen
-    in Settings (it is the only one the chat is given), and this person may use
+    Three things: datasette-agent is installed, a local model is enabled (it is the only one the chat is given), and this person may use
     the agent. Offering it otherwise is offering an error.
     """
     try:
@@ -1497,21 +1496,11 @@ async def settings_page(datasette, request):
     if request.method == "POST":
         form = await request.post_vars()
         typed = {key: form.get(key) or "" for key in
-                 ("extraction_engine", "local_model_file", "local_base_url",
-                  "cloud_ai_policy", "chat_tools")}
-        if form.get("action") == "check":
-            # Rendered rather than redirected, so what was typed survives a test.
-            status, result = await _call(datasette, request, "POST",
-                                         "/settings/check", typed)
-            if status == 200:
-                note = "Connected. Serving: " + (", ".join(result["models"]) or "no models")
-            else:
-                error = result["error"]["message"]
-        else:
-            status, result = await _call(datasette, request, "POST", "/settings", typed)
-            if status == 200:
-                return _redirect(datasette, "/-/orpheus/settings", note="Saved.")
-            error = result["error"]["message"]
+                 ("extraction_engine", "cloud_ai_policy", "chat_tools")}
+        status, result = await _call(datasette, request, "POST", "/settings", typed)
+        if status == 200:
+            return _redirect(datasette, "/-/orpheus/settings", note="Saved.")
+        error = result["error"]["message"]
 
     status, settings = await _call(datasette, request, "GET", "/settings")
     if status != 200:

@@ -71,10 +71,11 @@ words inside documents you can see.
 
 ## Settings
 
-Administrators only. Enable a model at `/-/llama-server`, then under **Settings**
-set the extraction engine to `chat` and pick it. Uploads and the chat share it,
-and llama.cpp starts on first use. Or leave the model unset and give the address
-of a server you run yourself.
+Administrators only. Enable a model at `/-/llama-server` and set **Settings →
+Extraction** to AI. With more than one enabled, choose which does what at
+`/-/llm`. llama.cpp starts on first use. For a server you run yourself, set
+`base_url` on `datasette-llama-server` in `datasette.yml`. AI on a local model
+needs Datasette; the command line extracts by rules.
 
 ## Chat
 

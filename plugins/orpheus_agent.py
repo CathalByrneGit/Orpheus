@@ -1054,93 +1054,8 @@ def _tools():
     ]
 
 
-# ---------------------------------------------------------------------------
-# The chat is offered the models enabled on /-/llama-server, with the one chosen
-# in Orpheus's Settings preselected. Never a cloud model: no page text should
-# leave because somebody happened to have an API key in their environment.
-#
-# MODEL_ID is for a model server run by hand, whose address is all Settings has.
-
-MODEL_ID = "orpheus-local"
-
-# Set at startup: llm builds models without being told which Datasette it is in.
+# Set at startup, for the hooks that are not told which Datasette they are in.
 _store_path: str | None = None
-
-
-def _local_endpoint() -> tuple[str, str | None, str]:
-    """`(base_url, api_key, model_name)`, starting llama.cpp if Settings says so."""
-    from orpheus import engines, llm as orpheus_llm, localmodel
-    from orpheus.store import connect
-
-    store = connect(_store_path, mode="read")
-    try:
-        chosen = store.setting("local_model_file", "")
-        if chosen:
-            return (*localmodel.connection(chosen), chosen)
-        config = orpheus_llm.model_config(store, "local")
-        return (config.get("base_url") or engines._default_base_url(store, "local"),
-                config.get("api_key"), config["model_id"])
-    finally:
-        store.close()
-
-
-try:
-    import llm as _llm
-    from llm.default_plugins.openai_models import AsyncChat as _AsyncChat
-except ImportError:  # pragma: no cover - comes with the agent extra
-    _llm = None
-
-if _llm is not None:
-    class _Endpoint(_AsyncChat):
-        needs_key = None
-
-        def __init__(self, base_url, api_key, name):
-            super().__init__(MODEL_ID, model_name=name, api_base=base_url,
-                             supports_tools=True)
-            self._api_key = api_key
-
-        def get_client(self, key, *, async_=False):
-            import openai
-            return openai.AsyncOpenAI(base_url=self.api_base,
-                                      api_key=self._api_key or "none")
-
-    class LocalModel(_AsyncChat):
-        """Resolved per call, so changing Settings needs no restart."""
-
-        needs_key = None
-
-        def __init__(self):
-            super().__init__(MODEL_ID, supports_tools=True)
-
-        def __str__(self):
-            return "Orpheus: the local model chosen in Settings"
-
-        async def execute(self, prompt, stream, response, conversation=None,
-                          key=None):
-            from orpheus import localmodel
-
-            base_url, api_key, name = await asyncio.to_thread(_local_endpoint)
-            model = _Endpoint(base_url, api_key, name)
-            with localmodel.in_use(name):
-                async for part in model.execute(prompt, stream, response, conversation):
-                    yield part
-
-    class _SyncModel(_llm.Model):
-        """llm registers models in sync/async pairs. Only the async one is used."""
-
-        model_id = MODEL_ID
-        supports_tools = True
-
-        def execute(self, prompt, stream, response, conversation):
-            raise NotImplementedError("Orpheus's chat model is async only.")
-
-    class _Models:
-        @_llm.hookimpl
-        def register_models(self, register):
-            register(_SyncModel(), LocalModel())
-
-    if not _llm.pm.has_plugin("orpheus-local-model"):
-        _llm.pm.register(_Models(), name="orpheus-local-model")
 
 
 @hookimpl
@@ -1149,36 +1064,6 @@ def startup(datasette):
     database = _database(datasette)
     if database is not None:
         _store_path = database.path
-
-
-def _chosen_model() -> str:
-    """The managed model picked in Settings, or "" for a server run by hand."""
-    if _store_path is None:
-        return ""
-    from orpheus.store import connect
-
-    store = connect(_store_path, mode="read")
-    try:
-        return store.setting("local_model_file", "") or ""
-    finally:
-        store.close()
-
-
-@hookimpl(optionalhook=True)
-def llm_default_model(datasette, purpose):
-    if purpose != "agent" or not _database(datasette):
-        return None
-    chosen = _chosen_model()
-    return f"llama-server/{chosen}" if chosen else MODEL_ID
-
-
-@hookimpl(optionalhook=True)
-def llm_filter_models(datasette, models, purpose):
-    if purpose != "agent" or _database(datasette) is None:
-        return None
-    alias = None if _chosen_model() else MODEL_ID
-    return [model for model in models if model.model_id == alias
-            or model.model_id.startswith("llama-server/")]
 
 
 #: What the chat is given by default. Every plugin adds tools, it passes thirty

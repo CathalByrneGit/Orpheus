@@ -483,7 +483,7 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
 
     if tier == "cloud":
         llm.assert_cloud_allowed(store, opt_in=opt_in, actor_id=actor_id)
-    base_url, config = _local_endpoint(store, tier, llm.model_config(store, tier))
+    config = _chat_target(store, tier, llm.model_config(store, tier))
 
     schema_lines = []
     for type_id, props in _extractable_types(bundle):
@@ -504,15 +504,6 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
           "prose, no explanation and no code fence."
     )
 
-    payload = {
-        "model": config["model_id"],
-        "messages": [
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": text},
-        ],
-        "temperature": 0,
-    }
-
     error, content = None, ""
     # BaseException, not Exception: a native backend can abort through the
     # interpreter rather than raise, and `llm_calls` is the audit of what was
@@ -520,7 +511,7 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
     # record at all -- it is a wrong answer to "did this document's text leave
     # the building, and what happened to it".
     try:
-        content = _send_chat(base_url, config, payload, tier)
+        content = _send_chat(store, tier, config, instructions, text)
     except BaseException as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     finally:
@@ -556,23 +547,29 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirects)
 
 
-def _local_endpoint(store: Store | None, tier: str, config: dict) -> tuple[str, dict]:
-    """Where a chat call goes. A model file chosen in Settings wins."""
-    if tier == "local" and store is not None:
-        name = store.setting("local_model_file", "")
-        if name:
-            return "", {**config, "model_id": name, "provider": "llama.cpp"}
-    return config.get("base_url") or _default_base_url(store, tier), config
-
-
-def _send_chat(base_url: str, config: dict, payload: dict, tier: str) -> str:
-    if config.get("provider") == "llama.cpp":
+def _chat_target(store: Store | None, tier: str, config: dict) -> dict:
+    """Who will answer, resolved first so the audit row can name them."""
+    if tier == "local":
         from . import localmodel
-        name = config["model_id"]
-        with localmodel.in_use(name):
-            url, key = localmodel.connection(name)
-            return _post_chat(url, key, payload, tier)
-    return _post_chat(base_url, config.get("api_key"), payload, tier)
+        model_id = localmodel.model_id(store)
+        if model_id is None and os.environ.get("ORPHEUS_OLLAMA_HOST"):
+            return config
+        return {**config, "provider": "datasette-llm", "model_id": model_id}
+    return config
+
+
+def _send_chat(store: Store | None, tier: str, config: dict,
+               system: str, text: str) -> str:
+    # A container deployment names its Ollama in the environment instead.
+    if tier == "local" and config["provider"] != "ollama":
+        from . import localmodel
+        return localmodel.ask(store, system, text)
+    return _post_chat(_default_base_url(store, tier), config.get("api_key"), {
+        "model": config["model_id"],
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": text}],
+        "temperature": 0,
+    }, tier)
 
 
 def _post_chat(base_url: str, api_key: str | None, payload: dict,
@@ -885,14 +882,9 @@ def ask(*, store: Store, system: str, text: str, purpose: str, engine: str,
             provider = "llm"
             content = _ask_llm(system, text, model_id, config)
         else:
-            base_url, config = _local_endpoint(store, tier, config)
+            config = _chat_target(store, tier, config)
             provider, model_id = config["provider"], config["model_id"]
-            content = _send_chat(base_url, config, {
-                "model": config["model_id"],
-                "messages": [{"role": "system", "content": system},
-                             {"role": "user", "content": text}],
-                "temperature": 0,
-            }, tier)
+            content = _send_chat(store, tier, config, system, text)
     except BaseException as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     finally:

@@ -445,54 +445,49 @@ def test_declining_a_comparison_records_nothing(two_pages, monkeypatch):
     assert context.asked and result["declined"] is True
 
 
-# -- the chat runs on the model chosen in Settings ----------------------------
+# -- which model the chat and extraction get -----------------------------------
 
-@pytest.mark.parametrize("chosen, offered, default", [
-    ("gemma", ["llama-server/gemma", "llama-server/qwen"], "llama-server/gemma"),
-    ("", [agent.MODEL_ID, "llama-server/gemma", "llama-server/qwen"], agent.MODEL_ID),
+def _models_plugin():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "plugins" / "orpheus_models.py"
+    spec = importlib.util.spec_from_file_location("orpheus_models_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Served:
+    def plugin_config(self, _):
+        return {"database": "store"}
+
+    def get_database(self, _):
+        return object()
+
+
+@pytest.mark.parametrize("purpose", ["agent", "orpheus"])
+def test_only_local_models_are_offered(purpose):
+    from types import SimpleNamespace
+    models = [SimpleNamespace(model_id=i) for i in
+              ("gpt-5", "llama-server/gemma", "llama-server/qwen")]
+    plugin = _models_plugin()
+    kept = plugin.llm_filter_models(_Served(), models, purpose)
+    assert [m.model_id for m in kept] == ["llama-server/gemma", "llama-server/qwen"]
+    assert plugin.llm_filter_models(_Served(), models, "enrichments") is None
+
+
+@pytest.mark.parametrize("config, expected", [
+    ({}, "llama-server/gemma"),
+    ({"default_model": "llama-server/qwen"}, "llama-server/qwen"),
+    ({"default_model": "gpt-5"}, "llama-server/gemma"),
+    ({"default_model": "llama-server/gemma",
+      "purposes": {"orpheus": {"model": "llama-server/qwen"}}}, "llama-server/qwen"),
 ])
-def test_the_chat_is_offered_local_models_by_name(monkeypatch, chosen, offered, default):
-    pytest.importorskip("datasette_agent")
-    monkeypatch.setattr(agent, "_chosen_model", lambda: chosen)
-
-    class Model:
-        def __init__(self, model_id):
-            self.model_id = model_id
-
-    models = [Model(i) for i in
-              ("gpt-5", agent.MODEL_ID, "llama-server/gemma", "llama-server/qwen")]
-
-    class Served:
-        def plugin_config(self, _):
-            return {"database": "store"}
-
-        def get_database(self, _):
-            return object()
-
-    kept = agent.llm_filter_models(Served(), models, "agent")
-    assert [m.model_id for m in kept] == offered
-    assert agent.llm_default_model(Served(), "agent") == default
-    assert agent.llm_filter_models(Served(), models, "enrichments") is None
+def test_the_model_is_the_one_chosen_for_the_job(monkeypatch, config, expected):
+    web_config = pytest.importorskip("datasette_llm.web_config")
+    plugin = _models_plugin()
+    monkeypatch.setattr(web_config, "effective_config", lambda _: config)
+    monkeypatch.setattr(plugin, "_enabled",
+                        lambda: ["llama-server/gemma", "llama-server/qwen"])
+    assert plugin.pick(_Served(), "orpheus") == expected
 
 
-def test_the_chat_endpoint_follows_settings(tmp_path, monkeypatch):
-    from orpheus import localmodel
-    db = tmp_path / "s.sqlite"
-    store = connect(db)
-    monkeypatch.setattr(agent, "_store_path", str(db))
-    store.set_setting("local_base_url", "http://127.0.0.1:9999/v1", None)
-    store.conn.commit()
-    assert agent._local_endpoint()[0] == "http://127.0.0.1:9999/v1"
-
-    monkeypatch.setattr(localmodel, "connection", lambda name: ("http://127.0.0.1:1234/v1", "k"))
-    store.set_setting("local_model_file", "gemma", None)
-    store.conn.commit()
-    store.close()
-    assert agent._local_endpoint() == ("http://127.0.0.1:1234/v1", "k", "gemma")
-
-
-def test_the_chat_model_registers_with_llm():
-    # A bad registration breaks *every* model lookup in the process, not just ours.
-    llm = pytest.importorskip("llm")
-    assert llm.get_async_model(agent.MODEL_ID).supports_tools
-    assert llm.get_async_models()
