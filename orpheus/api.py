@@ -1682,7 +1682,7 @@ def _settings(store) -> dict:
         "extraction_engine": store.setting("extraction_engine", "auto"),
         "local_base_url": store.setting("local_base_url", ""),
         "local_model_file": store.setting("local_model_file", ""),
-        "models": sorted(localmodel.find_models()) if localmodel.find_binary() else [],
+        "models": localmodel.models(),
         "cloud_ai_policy": store.setting("cloud_ai_policy", "disabled"),
         "chat_tools": store.setting("chat_tools", "essential"),
         "engines": engines.available_engines(),
@@ -1720,8 +1720,9 @@ def post_settings(store, actor, body, **_):
         new["local_base_url"] = _model_server_url(body["local_base_url"])
     if "local_model_file" in body:
         name = body["local_model_file"]
-        if name and name not in localmodel.find_models():
-            raise ApiError(400, f"The model {name!r} is not on this computer.")
+        if name and name not in localmodel.models():
+            raise ApiError(400, f"The model {name!r} is not enabled on the "
+                                "local model server.")
         new["local_model_file"] = name
     if "cloud_ai_policy" in body:
         if body["cloud_ai_policy"] not in CLOUD_POLICIES:

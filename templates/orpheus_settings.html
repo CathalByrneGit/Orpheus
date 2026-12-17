@@ -24,7 +24,7 @@
     <option value="{{ name }}"{% if settings.local_model_file == name %} selected{% endif %}>{{ name }}</option>
     {% endfor %}
   </select>
-  <small>Orpheus starts llama.cpp for a model picked here, and stops it after ten minutes idle. Set the engine to chat.</small>
+  <small>Download and enable models on the <a href="{{ urls.path('/-/llama-server') }}">local model server</a> page. Set the engine to chat.</small>
 
   <label for="s-url">Server address</label>
   <span class="o-row">

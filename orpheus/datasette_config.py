@@ -144,8 +144,9 @@ def build_config(bundle: dict, database_name: str = "orpheus",
             "storage_root": storage_root,
             "max_file_size": max_file_size,
         },
-            # Its default keeps two models in memory.
-            "datasette-llama-server": {"args": ["--models-max", "1"]},
+            # One model in memory rather than its default two, and a context
+            # that fits beside it: models advertise 128k and it costs memory.
+            "datasette-llama-server": {"args": ["--models-max", "1", "-c", "32768"]},
         },
         "databases": {database_name: {
             # The single invariant this whole design rests on is that nothing

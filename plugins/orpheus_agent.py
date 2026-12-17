@@ -1074,7 +1074,7 @@ def _local_endpoint() -> tuple[str, str | None, str]:
     try:
         chosen = store.setting("local_model_file", "")
         if chosen:
-            return (*localmodel.ensure(chosen), chosen)
+            return (*localmodel.connection(chosen), chosen)
         config = orpheus_llm.model_config(store, "local")
         return (config.get("base_url") or engines._default_base_url(store, "local"),
                 config.get("api_key"), config["model_id"])
@@ -1115,9 +1115,13 @@ if _llm is not None:
 
         async def execute(self, prompt, stream, response, conversation=None,
                           key=None):
-            model = _Endpoint(*await asyncio.to_thread(_local_endpoint))
-            async for part in model.execute(prompt, stream, response, conversation):
-                yield part
+            from orpheus import localmodel
+
+            base_url, api_key, name = await asyncio.to_thread(_local_endpoint)
+            model = _Endpoint(base_url, api_key, name)
+            with localmodel.in_use(name):
+                async for part in model.execute(prompt, stream, response, conversation):
+                    yield part
 
     class _SyncModel(_llm.Model):
         """llm registers models in sync/async pairs. Only the async one is used."""

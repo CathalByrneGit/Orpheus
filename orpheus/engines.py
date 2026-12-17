@@ -568,9 +568,10 @@ def _local_endpoint(store: Store | None, tier: str, config: dict) -> tuple[str, 
 def _send_chat(base_url: str, config: dict, payload: dict, tier: str) -> str:
     if config.get("provider") == "llama.cpp":
         from . import localmodel
-        return localmodel.run(
-            config["model_id"],
-            lambda url, key: _post_chat(url, key, payload, tier))
+        name = config["model_id"]
+        with localmodel.in_use(name):
+            url, key = localmodel.connection(name)
+            return _post_chat(url, key, payload, tier)
     return _post_chat(base_url, config.get("api_key"), payload, tier)
 
 

@@ -61,20 +61,9 @@ def test_a_bad_value_saves_nothing(world, bad):  # noqa: F811
     assert world["store"].setting("extraction_engine", None) is None
 
 
-def test_only_complete_chat_models_are_offered(tmp_path):
+def test_a_model_that_is_not_enabled_cannot_be_chosen(world, monkeypatch):  # noqa: F811
     from orpheus import localmodel
-    for name in ["gemma.gguf", "mmproj-F16.gguf", "ggml-vocab-x.gguf",
-                 "decision/kev.gguf", "granite-embedding.gguf", "half-00001-of-00002.gguf",
-                 "half-00002-of-00002.gguf.part",
-                 "whole-00001-of-00002.gguf", "whole-00002-of-00002.gguf"]:
-        (tmp_path / name).parent.mkdir(exist_ok=True)
-        (tmp_path / name).touch()
-    assert sorted(localmodel.find_models([tmp_path])) == ["gemma", "whole"]
-
-
-def test_a_model_that_is_not_on_disk_cannot_be_chosen(world, monkeypatch):  # noqa: F811
-    from orpheus import localmodel
-    monkeypatch.setattr(localmodel, "find_models", lambda: {})
+    monkeypatch.setattr(localmodel, "models", lambda: ["gemma"])
     status, _ = post(world, "root", "/settings", local_model_file="../../bin/sh")
     assert status == 400
 
@@ -144,22 +133,54 @@ def test_an_empty_reply_is_an_error_and_thinking_is_off():
         server.shutdown()
 
 
-@pytest.mark.parametrize("died, expected", [(True, [False, True]), (False, [False])])
-def test_only_a_crash_is_retried_and_on_the_cpu(monkeypatch, died, expected):
-    from orpheus import localmodel
-    used = []
-    monkeypatch.setattr(localmodel, "ensure",
-                        lambda name, cpu: used.append(cpu) or ("http://x/v1", "k"))
-    monkeypatch.setattr(localmodel, "_died", lambda server: died)
+class _Manager:
+    """The parts of datasette-llama-server's manager that Orpheus uses."""
 
-    def send(url, key):
-        if len(used) == 1:
+    def __init__(self):
+        from types import SimpleNamespace
+        self.events = []
+        self._conn = SimpleNamespace(api_base="http://127.0.0.1:1234/v1", api_key="k")
+
+    def llm_models(self):
+        from types import SimpleNamespace
+        return [SimpleNamespace(router_model_id="gemma")]
+
+    def current_connection(self):
+        return self._conn
+
+    def prompt_started(self, name):
+        self.events.append(("started", name))
+
+    def prompt_finished(self, name):
+        self.events.append(("finished", name))
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_request_goes_to_the_managed_server_and_is_marked_in_use(monkeypatch, fails):
+    from orpheus import engines, localmodel
+    manager = _Manager()
+    monkeypatch.setattr(localmodel, "_manager", lambda: manager)
+
+    def post(url, key, payload, tier):
+        assert (url, key) == ("http://127.0.0.1:1234/v1", "k")
+        assert manager.events == [("started", "gemma")]
+        if fails:
             raise ConnectionError("gone")
         return "ok"
 
-    if died:
-        assert localmodel.run("m", send) == "ok"
-    else:
+    monkeypatch.setattr(engines, "_post_chat", post)
+    config = {"provider": "llama.cpp", "model_id": "gemma"}
+    if fails:
         with pytest.raises(ConnectionError):
-            localmodel.run("m", send)
-    assert used == expected
+            engines._send_chat("", config, {}, "local")
+    else:
+        assert engines._send_chat("", config, {}, "local") == "ok"
+    assert manager.events == [("started", "gemma"), ("finished", "gemma")]
+
+
+def test_without_datasette_the_error_says_what_to_do(monkeypatch):
+    from orpheus import localmodel
+    from orpheus.utils import OrpheusError
+    monkeypatch.setattr(localmodel, "_manager", lambda: None)
+    with pytest.raises(OrpheusError, match="server address in Settings"):
+        localmodel.connection("gemma")

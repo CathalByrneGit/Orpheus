@@ -71,9 +71,9 @@ words inside documents you can see.
 
 ## Settings
 
-Administrators only. Under **Settings**, set the extraction engine to `chat` and
-pick a model: Orpheus lists the GGUF files already on your computer and starts
-llama.cpp for the one you choose. Or leave the model unset and give the address
+Administrators only. Enable a model at `/-/llama-server`, then under **Settings**
+set the extraction engine to `chat` and pick it. Uploads and the chat share it,
+and llama.cpp starts on first use. Or leave the model unset and give the address
 of a server you run yourself.
 
 ## Chat

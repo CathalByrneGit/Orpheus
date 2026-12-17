@@ -477,7 +477,7 @@ def test_the_chat_endpoint_follows_settings(tmp_path, monkeypatch):
     store.conn.commit()
     assert agent._local_endpoint()[0] == "http://127.0.0.1:9999/v1"
 
-    monkeypatch.setattr(localmodel, "ensure", lambda name: ("http://127.0.0.1:1234/v1", "k"))
+    monkeypatch.setattr(localmodel, "connection", lambda name: ("http://127.0.0.1:1234/v1", "k"))
     store.set_setting("local_model_file", "gemma", None)
     store.conn.commit()
     store.close()
