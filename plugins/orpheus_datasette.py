@@ -1544,8 +1544,12 @@ async def document_page(datasette, request):
         return _redirect(datasette, "/-/orpheus", error=document["error"]["message"])
     _, instances = await _call(datasette, request, "GET",
                                f"/documents/{document_id}/instances")
+    # The source text sits beside the facts. A redacted document has none.
+    text_status, text = await _call(datasette, request, "GET",
+                                    f"/documents/{document_id}/text")
 
     return await _render(datasette, request, "orpheus_document.html", {
+        "pages": text["pages"] if text_status == 200 else [],
         "document": document,
         "review": document.get("review", {}),
         "instances": (instances or {}).get("instances", []),
