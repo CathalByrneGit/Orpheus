@@ -8,6 +8,7 @@ cannot be fetched in this environment.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -554,6 +555,12 @@ def test_the_workspace_is_configuration_not_discovery(store, monkeypatch):
     assert _anthropic_workspace(store) == "wrkspc_stored"
 
 
+needs_anthropic = pytest.mark.skipif(
+    importlib.util.find_spec("anthropic") is None,
+    reason="needs orpheus[anthropic]")
+
+
+@needs_anthropic
 def test_the_cloud_gate_runs_before_any_text_is_prepared(store):
     # Same property every other engine has: a refused call sends nothing, and
     # leaves no audit row claiming it did.
@@ -569,6 +576,7 @@ def test_the_cloud_gate_runs_before_any_text_is_prepared(store):
     assert store.scalar("SELECT COUNT(*) FROM llm_calls") == 0
 
 
+@needs_anthropic
 def test_a_missing_key_is_refused_by_name(store):
     from orpheus.engines import anthropic_extract
     from orpheus.utils import OrpheusError

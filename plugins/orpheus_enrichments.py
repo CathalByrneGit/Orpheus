@@ -99,6 +99,15 @@ def _engines() -> list[tuple[str, str]]:
     return out
 
 
+def _choices(pairs):
+    """`SelectChoice` where wtforms has it; tuples are deprecated there."""
+    try:
+        from wtforms.fields.choices import SelectChoice
+    except ImportError:
+        return pairs
+    return [SelectChoice(value, label) for value, label in pairs]
+
+
 if Enrichment is not None and Form is not None:
 
     class ReadPassages(Enrichment):
@@ -120,7 +129,7 @@ if Enrichment is not None and Form is not None:
             class ConfigForm(Form):
                 engine = SelectField(
                     "Read with",
-                    choices=_engines(),
+                    choices=_choices(_engines()),
                     default=companion_mod.DEFAULT_ENGINE,
                     description=("The pattern pass cannot offer something the "
                                  "page does not contain. A model can, and goes "
