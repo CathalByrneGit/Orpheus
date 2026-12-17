@@ -614,7 +614,7 @@ where the audit can see it.
 
 **No.** It builds a `search_index` table by running configured SQL across other
 tables, and refreshing it means running `dogsheep-beta index` again. Orpheus's
-[search](developer-guide.md#searching-the-corpus) is `sqlite-utils` FTS kept
+[search](../developer-guide.md#searching-the-corpus) is `sqlite-utils` FTS kept
 current by triggers.
 
 Trading a live index for a copy that is correct until the next write is a

@@ -13,7 +13,7 @@ and a single check cannot drift apart.
 It does **not** reach Datasette's own pages -- the table browser, the SQL
 console, the exports. `permission_resources_sql` works on databases, tables and
 queries, not rows, so it cannot carry this rule; `exposure.py` is what guards
-those, and it is deliberately coarser. See `docs/raw-access.md`.
+those, and it is deliberately coarser. See `docs/notes/raw-access.md`.
 """
 
 from __future__ import annotations

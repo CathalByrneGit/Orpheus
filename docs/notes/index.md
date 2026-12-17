@@ -35,7 +35,7 @@ out would have made the wiki misleading rather than merely incomplete:
 - **A verified disagreement has somewhere to live.** Every other review verb
   resolves towards a single answer, so without it two confirmed and
   contradictory facts render in the same voice and read as agreement. See
-  **[User guide](user-guide.md)** — two corpora, run end to end, with screenshots.
+  **[User guide](case-studies.md)** — two corpora, run end to end, with screenshots.
   [What falls due](calendar.md).
   [Two different pasts](two-pasts.md).
   [Conflicts and lint](conflicts-and-lint.md).
@@ -75,7 +75,7 @@ out would have made the wiki misleading rather than merely incomplete:
 | [Deployment](deployment.md) | Running it, and the WAL trap that catches people |
 | [Work on a clock](scheduled-tasks.md) | Scheduled tasks: why a crontab cannot host them, and the machine actor a write with nobody behind it is filed under |
 | [A room for ideas](idea-space.md) | Drafting alongside the corpus, and why a citation carries the review state with it |
-| [Developer guide](developer-guide.md) | Setup, tests, troubleshooting, project structure |
+| [Developer guide](../developer-guide.md) | Setup, tests, troubleshooting, project structure |
 | [The corpus run](corpus-run.md) | What real models on real corpora found, and how to run one |
 | [Open decisions](open-decisions.md) | What Phase 1 deliberately did not decide, and what the build corrected |
 | [Prior art](prior-art.md) | Open-source tools that already do parts of this, and what that means |

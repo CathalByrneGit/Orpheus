@@ -10,7 +10,7 @@ instead of being discovered under load.
 consequence worth knowing before you deploy anything: a reader opened with
 SQLite's `immutable=1` skips the WAL entirely and sees the database as of the
 last checkpoint, which on a live store means an empty site with no error. See
-`docs/deployment.md`.
+`docs/notes/deployment.md`.
 """
 
 from __future__ import annotations

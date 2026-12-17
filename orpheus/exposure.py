@@ -23,7 +23,7 @@ So the rule is coarser, and it is the only one that closes every door at once:
 named below.** People who are not administrators use Orpheus's own pages, which
 enforce `auth.can()` row by row. That is a loss for a legitimate reviewer who
 liked browsing their own documents' tables in the raw Datasette view; it is
-stated in `docs/raw-access.md` rather than discovered.
+stated in `docs/notes/raw-access.md` rather than discovered.
 
 **Default deny, on purpose.** The list below is what is *open*, not what is
 closed. A table added next year -- by a bundle, a migration, a plugin -- is

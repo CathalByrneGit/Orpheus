@@ -16,7 +16,7 @@ The four tasks have also been run against a live Datasette with the real
 `datasette-cron` scheduler: registered from config, triggered, recorded green,
 and recorded red with the audit headline as the message when an original was
 tampered with. That is not something a test can leave behind, so it is recorded
-in `docs/scheduled-tasks.md`.
+in `docs/notes/scheduled-tasks.md`.
 """
 
 from __future__ import annotations

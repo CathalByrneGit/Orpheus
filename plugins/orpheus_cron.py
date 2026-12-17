@@ -23,7 +23,7 @@ one — which is the difference between a background job and an outage at 3am.
 **The scheduler starts on the first HTTP request**, not at startup — that is
 `datasette-cron`'s design, not something this plugin can change. A deployment
 that receives no traffic overnight runs no tasks. If nothing else pings it,
-point a health check at `/-/orpheus/api/health`; `docs/deployment.md` says so.
+point a health check at `/-/orpheus/api/health`; `docs/notes/deployment.md` says so.
 
 Optional, like the agent plugin: without `datasette-cron` installed nothing here
 registers and the rest of Orpheus is unaffected.

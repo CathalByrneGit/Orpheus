@@ -32,7 +32,7 @@ enrichments = ["datasette-enrichments>=0.7a0"]
 # Scheduled tasks, run in-process by Datasette. An extra rather than a
 # dependency for two reasons. It is 0.0.1a2 -- an alpha, and taking one as a
 # hard dependency would contradict the adoption policy in
-# docs/datasette-ecosystem.md. And a deployment that schedules nothing should
+# docs/notes/datasette-ecosystem.md. And a deployment that schedules nothing should
 # not carry a scheduler: plugins/orpheus_cron.py registers nothing when this is
 # absent, and `orpheus scheduled run` still runs every task by hand.
 cron = ["datasette-cron>=0.0.1a2"]
@@ -41,7 +41,7 @@ cron = ["datasette-cron>=0.0.1a2"]
 # live in Datasette's internal database, so they are outside edit_history,
 # outside `orpheus export` and outside the reach of redaction. That is the
 # right place for prose about the corpus and the wrong place for the corpus --
-# see docs/idea-space.md.
+# see docs/notes/idea-space.md.
 paper = ["datasette-paper>=0.0.2a17"]
 # The extraction engine. Optional only in the sense that a deployment may
 # register its own populator; without one of the two there is no model pass.

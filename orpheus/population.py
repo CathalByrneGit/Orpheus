@@ -1,7 +1,7 @@
 """Step 4: text in, typed instances out — via LangExtract.
 
 The R implementation adapted `ontologyDiscoverR`'s prompt-and-validate loop.
-The port does not reimplement that. `docs/prior-art.md` had already concluded
+The port does not reimplement that. `docs/notes/prior-art.md` had already concluded
 LangExtract does the same job better, and the only thing standing in the way was
 that Orpheus was written in R; it is not any more.
 

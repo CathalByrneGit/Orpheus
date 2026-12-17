@@ -213,7 +213,7 @@ def write_config(path: str | Path = "config/datasette.yml",
         "#   open_queries: [rule_concept_precision]\n"
         "#\n"
         "# A table or query added later is closed until it is named here.\n"
-        "# See docs/raw-access.md.\n"
+        "# See docs/notes/raw-access.md.\n"
         "# ---------------------------------------------------------------\n")
 
     path.write_text(header

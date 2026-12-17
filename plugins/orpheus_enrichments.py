@@ -13,7 +13,7 @@ and pause. This is Orpheus's enrichment over `document_pages`.
 **The hook, never the write.** `enrich_batch` is handed a `Database` and the
 plugin's own examples write with `db.execute_write`, which is
 `execute_write_sql` by another name and fails for
-[the same reasons](../docs/datasette-ecosystem.md#why-execute_write_sql-must-never-touch-the-store):
+[the same reasons](../docs/notes/datasette-ecosystem.md#why-execute_write_sql-must-never-touch-the-store):
 no provenance, no rubric snapping, no review vocabulary, no `edit_history`, no
 cloud audit. The difference is that Orpheus writes this class, so what goes
 inside the batch loop is `companion.read_passage()` — the same function the CLI
@@ -34,7 +34,7 @@ error string is guesswork.
 
 **Cost stays in characters.** The plugin tracks money in `cost_100ths_cent`,
 and Orpheus denominates its budget in characters
-[on purpose](../docs/network-and-corroboration.md#what-a-budget-is-denominated-in):
+[on purpose](../docs/notes/network-and-corroboration.md#what-a-budget-is-denominated-in):
 a price list goes stale and a character count does not. `llm_calls.prompt_chars`
 already records every call this makes, so that column is left alone rather than
 filled with a number that would quietly rot.

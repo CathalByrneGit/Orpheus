@@ -10,7 +10,7 @@ The JavaScript half is checked here too, as text rather than by running it.
 That is a deliberately modest test and it says so: it holds the two constants
 that have to agree across the language boundary, and the leak rule that a
 refusal never carries a label. Whether the DOM it builds looks right was
-checked by hand against a live paper, and `docs/idea-space.md` records what was
+checked by hand against a live paper, and `docs/notes/idea-space.md` records what was
 seen.
 """
 

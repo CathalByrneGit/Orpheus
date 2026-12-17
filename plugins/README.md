@@ -42,7 +42,7 @@ imported in-process, so there is nothing to authenticate to.
 Templates live in `../templates/`. Browser file upload needs **Datasette 1.0a32
 or newer**; on an older server the page degrades to the server-side path field.
 
-See [../docs/deployment.md](../docs/deployment.md#the-datasette-ui-plugin) for
+See [../docs/notes/deployment.md](../docs/notes/deployment.md#the-datasette-ui-plugin) for
 how the single-writer property is verified, and
-[../docs/scheduled-tasks.md](../docs/scheduled-tasks.md) for what a scheduled
+[../docs/notes/scheduled-tasks.md](../docs/notes/scheduled-tasks.md) for what a scheduled
 run may and may not do.

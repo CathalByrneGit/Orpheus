@@ -1,13 +1,13 @@
 """Which model may be called, by whom, and the record that it was.
 
 Orpheus does not implement prompting or model transport — LangExtract does that
-better, and `docs/prior-art.md` says so. What Orpheus keeps is the part no
+better, and `docs/notes/prior-art.md` says so. What Orpheus keeps is the part no
 library can keep for it: **two independent conditions before any document text
 leaves the building**, and a row in `llm_calls` saying that it did.
 
 That division is the whole argument. A library that resolves its own API keys
 and calls its own provider routes around the org policy, the per-request opt-in
-and the audit log in one step — the same failure `docs/datasette-ecosystem.md`
+and the audit log in one step — the same failure `docs/notes/datasette-ecosystem.md`
 identifies in `datasette-llm`. So the library is called *through* this module:
 Orpheus decides whether a call may happen and which model serves it, the library
 does the calling, and the attempt is recorded either way.
