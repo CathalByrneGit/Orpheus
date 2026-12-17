@@ -1055,9 +1055,11 @@ def _tools():
 
 
 # ---------------------------------------------------------------------------
-# The chat's model is the local model chosen in Orpheus's Settings. One choice,
-# and the same promise as extraction: no page text goes to a cloud model
-# because somebody happened to have an API key in their environment.
+# The chat is offered the models enabled on /-/llama-server, with the one chosen
+# in Orpheus's Settings preselected. Never a cloud model: no page text should
+# leave because somebody happened to have an API key in their environment.
+#
+# MODEL_ID is for a model server run by hand, whose address is all Settings has.
 
 MODEL_ID = "orpheus-local"
 
@@ -1149,16 +1151,33 @@ def startup(datasette):
         _store_path = database.path
 
 
+def _chosen_model() -> str:
+    """The managed model picked in Settings, or "" for a server run by hand."""
+    if _store_path is None:
+        return ""
+    from orpheus.store import connect
+
+    store = connect(_store_path, mode="read")
+    try:
+        return store.setting("local_model_file", "") or ""
+    finally:
+        store.close()
+
+
 @hookimpl(optionalhook=True)
 def llm_default_model(datasette, purpose):
-    return MODEL_ID if purpose == "agent" and _database(datasette) else None
+    if purpose != "agent" or not _database(datasette):
+        return None
+    chosen = _chosen_model()
+    return f"llama-server/{chosen}" if chosen else MODEL_ID
 
 
 @hookimpl(optionalhook=True)
 def llm_filter_models(datasette, models, purpose):
     if purpose != "agent" or _database(datasette) is None:
         return None
-    return [model for model in models if model.model_id == MODEL_ID
+    alias = None if _chosen_model() else MODEL_ID
+    return [model for model in models if model.model_id == alias
             or model.model_id.startswith("llama-server/")]
 
 

@@ -447,14 +447,20 @@ def test_declining_a_comparison_records_nothing(two_pages, monkeypatch):
 
 # -- the chat runs on the model chosen in Settings ----------------------------
 
-def test_the_chat_is_only_offered_the_local_model():
+@pytest.mark.parametrize("chosen, offered, default", [
+    ("gemma", ["llama-server/gemma", "llama-server/qwen"], "llama-server/gemma"),
+    ("", [agent.MODEL_ID, "llama-server/gemma", "llama-server/qwen"], agent.MODEL_ID),
+])
+def test_the_chat_is_offered_local_models_by_name(monkeypatch, chosen, offered, default):
     pytest.importorskip("datasette_agent")
+    monkeypatch.setattr(agent, "_chosen_model", lambda: chosen)
 
     class Model:
         def __init__(self, model_id):
             self.model_id = model_id
 
-    models = [Model("gpt-5"), Model(agent.MODEL_ID)]
+    models = [Model(i) for i in
+              ("gpt-5", agent.MODEL_ID, "llama-server/gemma", "llama-server/qwen")]
 
     class Served:
         def plugin_config(self, _):
@@ -464,7 +470,8 @@ def test_the_chat_is_only_offered_the_local_model():
             return object()
 
     kept = agent.llm_filter_models(Served(), models, "agent")
-    assert [m.model_id for m in kept] == [agent.MODEL_ID]
+    assert [m.model_id for m in kept] == offered
+    assert agent.llm_default_model(Served(), "agent") == default
     assert agent.llm_filter_models(Served(), models, "enrichments") is None
 
 
