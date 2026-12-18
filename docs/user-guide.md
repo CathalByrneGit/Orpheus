@@ -83,6 +83,15 @@ Extraction** to AI. With more than one enabled, choose which does what at
 `base_url` on `datasette-llama-server` in `datasette.yml`. AI on a local model
 needs Datasette; the command line extracts by rules.
 
+## Cloud model keys
+
+Keys for cloud models (OpenRouter, OpenAI and the rest of the `llm` plugins) are
+entered at `/-/secrets`, under the name `<PROVIDER>_API_KEY`, and are encrypted
+with the key in `secrets.key` beside `datasette.yml`. Orpheus's cloud extraction
+uses them, but only after the cloud policy and the per-document opt-in allow the
+call. `ORPHEUS_CLOUD_API_KEY` in the environment overrides a stored key. The
+command line has no Datasette: it reads the environment or `llm keys set`.
+
 ## Chat
 
 Install with `pip install -e '.[agent]'`. Once a local model is set in Settings,

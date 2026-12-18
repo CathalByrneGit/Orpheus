@@ -213,7 +213,7 @@ swapping provider is `pip install llm-<provider>` and a model id:
 
 ```bash
 pip install llm-anthropic          # or llm-gemini, llm-openrouter, llm-ollama
-orpheus --db store.sqlite config --set cloud_llm_model=anthropic/claude-sonnet-5
+export ORPHEUS_CLOUD_LLM_MODEL=anthropic/claude-sonnet-5   # or the cloud_llm_model setting
 ```
 
 `chat` posts OpenAI-shaped requests and defaults its base URL to OpenRouter,
@@ -246,8 +246,7 @@ and the Console's Settings → Workspaces list does not show the *Default*
 workspace's id at all. Set it before the run:
 
 ```bash
-orpheus --db store.sqlite config --set anthropic_workspace_id=wrkspc_...
-# or: export ANTHROPIC_WORKSPACE_ID=wrkspc_...
+export ANTHROPIC_WORKSPACE_ID=wrkspc_...   # or the anthropic_workspace_id setting
 ```
 
 All engines go through the same gate, budget and audit.

@@ -203,3 +203,33 @@ def test_the_write_denial_holds_even_for_root(tmp_path):
     # Datasette is how a person sees source, confidence and status for
     # themselves, which is the opposite of the problem above.
     assert reads
+
+
+# -- the key that lets Datasette save secrets -------------------------------
+
+def test_the_config_names_an_encryption_key_and_creates_it(tmp_path):
+    import yaml
+    from orpheus.datasette_config import write_config
+    paths = write_config(tmp_path / "c" / "datasette.yml")
+    key = tmp_path / "c" / "secrets.key"
+    assert key.exists() and (key.stat().st_mode & 0o777) == 0o600
+    text = key.read_text().strip()
+    assert len(text) == 44 and text.endswith("=")          # a Fernet key
+    config = yaml.safe_load(open(paths["config"]))
+    assert config["plugins"]["datasette-secrets"]["encryption-key"] == {"$file": str(key.resolve())}
+
+
+def test_regenerating_the_config_keeps_the_same_key(tmp_path):
+    from orpheus.datasette_config import write_config
+    write_config(tmp_path / "datasette.yml")
+    first = (tmp_path / "secrets.key").read_text()
+    write_config(tmp_path / "datasette.yml")
+    assert (tmp_path / "secrets.key").read_text() == first
+
+
+def test_the_generated_key_is_accepted_by_fernet(tmp_path):
+    cryptography = pytest.importorskip("cryptography.fernet")
+    from orpheus.datasette_config import write_config
+    write_config(tmp_path / "datasette.yml")
+    f = cryptography.Fernet((tmp_path / "secrets.key").read_text().strip().encode())
+    assert f.decrypt(f.encrypt(b"sk-test")) == b"sk-test"

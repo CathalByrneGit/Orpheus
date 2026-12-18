@@ -15,7 +15,9 @@ contract-flavoured questions; a planning-application bundle now ships its own.
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 from pathlib import Path
 
 from . import bundle as bundle_mod
@@ -224,11 +226,33 @@ def write_config(path: str | Path = "config/datasette.yml",
         "# See docs/notes/raw-access.md.\n"
         "# ---------------------------------------------------------------\n")
 
-    path.write_text(header
-                    + _yaml(build_config(bundle, database_name, storage_root,
-                                         max_file_size))
-                    + "\n" + permissions)
+    config = build_config(bundle, database_name, storage_root, max_file_size)
+    # Without an encryption key datasette-secrets cannot save anything, and its
+    # page says only to go and generate one: a key typed there would not stick.
+    config["plugins"]["datasette-secrets"] = {
+        "encryption-key": {"$file": str(_secrets_key(path.parent / "secrets.key"))}}
+    path.write_text(header + _yaml(config) + "\n" + permissions)
     return {"config": str(path), "metadata": str(metadata_path)}
+
+
+def _secrets_key(path: Path) -> Path:
+    """The key that encrypts Datasette's stored secrets, created once.
+
+    Kept beside the config and never rewritten: replacing it would make every
+    secret already saved unreadable. A Fernet key is 32 random bytes, URL-safe
+    base64, which needs nothing outside the standard library to make.
+    """
+    path = path.resolve()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # O_EXCL so two racing writers cannot each keep a different key.
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return path
+        with os.fdopen(fd, "w") as handle:
+            handle.write(base64.urlsafe_b64encode(os.urandom(32)).decode() + "\n")
+    return path
 
 
 def serve_command(db_path: str = "data/orpheus.sqlite",

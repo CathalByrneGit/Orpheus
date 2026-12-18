@@ -28,3 +28,7 @@ dist/
 # toolchain when it is absent.
 node_modules/
 plugins/static/
+
+# Keys that encrypt stored secrets
+secrets.key
+*.key

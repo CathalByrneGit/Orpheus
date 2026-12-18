@@ -12,6 +12,7 @@ import concurrent.futures
 
 from datasette import hookimpl
 
+from orpheus import llm as orpheus_llm
 from orpheus import localmodel
 
 PURPOSE = "orpheus"
@@ -84,17 +85,57 @@ class Backend:
             raise
 
 
+class SecretKeys:
+    """Keys entered on /-/secrets, for the cloud calls Orpheus makes itself.
+
+    The cloud engines call `llm` directly so that the policy, the opt-in and the
+    audit row cannot be skipped, which also means Datasette's key store was never
+    consulted. This gives them the key and nothing else; the gate has already
+    run by the time anything asks.
+    """
+
+    TIMEOUT = 10
+
+    def __init__(self, datasette, loop):
+        self.datasette, self.loop = datasette, loop
+
+    def __call__(self, name: str) -> str | None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            # On the event loop itself, waiting would wait for ourselves.
+            return None
+        from datasette_secrets import get_secret
+
+        future = asyncio.run_coroutine_threadsafe(
+            get_secret(self.datasette, name), self.loop)
+        try:
+            return future.result(timeout=self.TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            return None
+
+
 @hookimpl
 def startup(datasette):
     async def inner():
         database = _database(datasette)
         if database is None or not database.path:
             return
+        loop = asyncio.get_running_loop()
+        try:
+            import datasette_secrets  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            orpheus_llm.set_key_provider(SecretKeys(datasette, loop))
         try:
             import datasette_llm  # noqa: F401
         except ImportError:
             return
-        localmodel.install(database.path, Backend(datasette, asyncio.get_running_loop()))
+        localmodel.install(database.path, Backend(datasette, loop))
 
     return inner
 

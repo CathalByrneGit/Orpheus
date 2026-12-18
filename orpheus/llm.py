@@ -241,6 +241,48 @@ DEFAULTS = {
 }
 
 
+# Where else a key can come from. The Datasette plugin installs one that reads
+# datasette-secrets, so a key entered on /-/secrets serves Orpheus's own cloud
+# calls. It is a hook rather than an import because the core has no third-party
+# dependencies and the command line has no Datasette: there the environment and
+# `llm keys` remain the only sources.
+#
+# It supplies a *key* and nothing else. Whether the call may happen is still
+# decided by `assert_cloud_allowed`, before anything here is consulted, and an
+# installed provider cannot widen that.
+_key_provider = None
+
+
+def set_key_provider(fn):
+    """Install `fn(secret_name) -> str | None`. Returns the previous one."""
+    global _key_provider
+    previous, _key_provider = _key_provider, fn
+    return previous
+
+
+def provider_key(provider: str | None) -> str | None:
+    """The stored key for a provider (`openrouter` -> `OPENROUTER_API_KEY`).
+
+    Never raises: a secret store that is unreachable must read as "no key",
+    which produces the ordinary missing-key message, not a traceback that could
+    carry the lookup's internals.
+    """
+    if not provider or _key_provider is None:
+        return None
+    try:
+        return _key_provider(f"{str(provider).upper()}_API_KEY") or None
+    except Exception:
+        return None
+
+
+def model_key(model, fallback: str | None) -> str | None:
+    """The key to hand an `llm` model: its own provider's stored key if there is
+    one, otherwise whatever generic key was configured. The stored one wins
+    because it is named for this provider; a generic environment key is a guess
+    that it belongs to whichever model is in use."""
+    return provider_key(getattr(model, "needs_key", None)) or fallback
+
+
 def model_config(store: Store | None, tier: str) -> dict:
     """What the extraction library should be told to use for this tier.
 
@@ -278,6 +320,10 @@ def model_config(store: Store | None, tier: str) -> dict:
         # stay at the default. An audit saying `gemini` for a call that went to
         # OpenRouter is a wrong answer to "where did this document's text go".
         config["provider"] = setting("cloud_provider", _provider_for(config))
+        # An explicit ORPHEUS_CLOUD_API_KEY is a deliberate override; anything
+        # else yields to the key stored for this provider.
+        if not os.environ.get("ORPHEUS_CLOUD_API_KEY"):
+            config["api_key"] = provider_key(config["provider"]) or config["api_key"]
     return config
 
 

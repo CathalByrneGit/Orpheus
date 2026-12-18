@@ -410,8 +410,10 @@ def llm_extract(*, store: Store, document: dict, bundle: dict, text: str,
         # checked. _parse_chat_payload tolerates the fenced reply that follows.
         kwargs["system"] = (instructions + "\n\n" + _JSON_INSTRUCTIONS
                             + _link_instructions(bundle))
-    if config.get("api_key") and isinstance(model, llm_lib.KeyModel):
-        kwargs["key"] = config["api_key"]
+    if isinstance(model, llm_lib.KeyModel):
+        key = llm.model_key(model, config.get("api_key"))
+        if key:
+            kwargs["key"] = key
 
     error, content, usage = None, "", None
     # BaseException, not Exception: a native backend can abort through the
@@ -947,8 +949,10 @@ def _ask_llm(system: str, text: str, model_id: str, config: dict) -> str:
         ) from exc
     model = llm_lib.get_model(model_id)
     kwargs: dict[str, Any] = {"system": system, "stream": False}
-    if config.get("api_key") and isinstance(model, llm_lib.KeyModel):
-        kwargs["key"] = config["api_key"]
+    if isinstance(model, llm_lib.KeyModel):
+        key = llm.model_key(model, config.get("api_key"))
+        if key:
+            kwargs["key"] = key
     return model.prompt(text, **kwargs).text()
 
 
