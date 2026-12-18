@@ -92,6 +92,12 @@ uses them, but only after the cloud policy and the per-document opt-in allow the
 call. `ORPHEUS_CLOUD_API_KEY` in the environment overrides a stored key. The
 command line has no Datasette: it reads the environment or `llm keys set`.
 
+To keep OpenRouter calls in a region, set `cloud_provider_routing` (or
+`ORPHEUS_CLOUD_PROVIDER_ROUTING`) to `{"only": ["mistral/eu"], "allow_fallbacks": false}`.
+Without it OpenRouter picks the provider. The setting is applied by the `llm` and
+`chat` engines with an OpenRouter model, and any other engine or endpoint refuses
+to run while it is set. It is written on each audit row.
+
 ## Chat
 
 Install with `pip install -e '.[agent]'`. Once a local model is set in Settings,

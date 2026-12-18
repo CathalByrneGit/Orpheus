@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import json
 import os
 
 from .rubric import CLOUD_POLICIES
@@ -275,6 +276,39 @@ def provider_key(provider: str | None) -> str | None:
         return None
 
 
+def provider_routing(store: Store | None) -> dict | None:
+    """Where OpenRouter may send a cloud call, e.g. only the EU endpoint.
+
+    `cloud_provider_routing` (or `ORPHEUS_CLOUD_PROVIDER_ROUTING`) holds the JSON
+    object OpenRouter takes as `provider`:
+    `{"only": ["mistral/eu"], "allow_fallbacks": false}`. Without it OpenRouter
+    chooses, which may be anywhere. It is read here and enforced at the call
+    sites, which refuse to run when they cannot pass it on: a residency setting
+    that is silently dropped is worse than none.
+    """
+    raw = os.environ.get("ORPHEUS_CLOUD_PROVIDER_ROUTING")
+    if not raw and store is not None:
+        raw = store.setting("cloud_provider_routing", None)
+    if not raw:
+        return None
+    try:
+        routing = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        raise OrpheusError(
+            "cloud_provider_routing is not valid JSON; it should look like "
+            '{"only": ["mistral/eu"], "allow_fallbacks": false}.') from None
+    if not isinstance(routing, dict):
+        raise OrpheusError("cloud_provider_routing must be a JSON object.")
+    return routing or None
+
+
+def routing_label(routing: dict | None) -> str:
+    """A short suffix for the audit row, so it says where the call was pinned."""
+    if not routing:
+        return ""
+    return " " + json.dumps(routing, sort_keys=True, separators=(",", ":"))
+
+
 def model_key(model, fallback: str | None) -> str | None:
     """The key to hand an `llm` model: its own provider's stored key if there is
     one, otherwise whatever generic key was configured. The stored one wins
@@ -324,6 +358,7 @@ def model_config(store: Store | None, tier: str) -> dict:
         # else yields to the key stored for this provider.
         if not os.environ.get("ORPHEUS_CLOUD_API_KEY"):
             config["api_key"] = provider_key(config["provider"]) or config["api_key"]
+        config["routing"] = provider_routing(store)
     return config
 
 

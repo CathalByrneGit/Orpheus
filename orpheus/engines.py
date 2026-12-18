@@ -28,6 +28,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
@@ -249,6 +250,7 @@ def langextract_extract(*, store: Store, document: dict, bundle: dict, text: str
     if tier == "cloud":
         llm.assert_cloud_allowed(store, opt_in=opt_in, actor_id=actor_id)
     config = llm.model_config(store, tier)
+    _refuse_routing(config, "langextract")
 
     kwargs: dict[str, Any] = {
         "text_or_documents": text,
@@ -274,7 +276,8 @@ def langextract_extract(*, store: Store, document: dict, bundle: dict, text: str
     finally:
         llm.record_llm_call(
             store, tier=tier, purpose="populate", prompt_chars=len(text),
-            provider=config["provider"], model=config["model_id"],
+            provider=config["provider"] + llm.routing_label(config.get("routing")),
+            model=config["model_id"],
             document_id=document["document_id"], actor_id=actor_id,
             excerpt_only=False, payload=text, error=error)
     if error:
@@ -414,6 +417,8 @@ def llm_extract(*, store: Store, document: dict, bundle: dict, text: str,
         key = llm.model_key(model, config.get("api_key"))
         if key:
             kwargs["key"] = key
+    if config.get("routing"):
+        _apply_routing(model, kwargs, config["routing"])
 
     error, content, usage = None, "", None
     # BaseException, not Exception: a native backend can abort through the
@@ -433,7 +438,8 @@ def llm_extract(*, store: Store, document: dict, bundle: dict, text: str,
             # Characters, because the column is `prompt_chars` and the budget
             # is set in characters. See anthropic_extract.
             prompt_chars=len(text),
-            provider="llm:" + str(getattr(model, "needs_key", None) or "local"),
+            provider=("llm:" + str(getattr(model, "needs_key", None) or "local")
+                      + llm.routing_label(config.get("routing"))),
             model=model_id, document_id=document["document_id"],
             actor_id=actor_id, excerpt_only=False, payload=text, error=error)
     if error:
@@ -519,7 +525,8 @@ def chat_extract(*, store: Store, document: dict, bundle: dict, text: str,
     finally:
         llm.record_llm_call(
             store, tier=tier, purpose="populate", prompt_chars=len(text),
-            provider=config["provider"], model=config["model_id"],
+            provider=config["provider"] + llm.routing_label(config.get("routing")),
+            model=config["model_id"],
             document_id=document["document_id"], actor_id=actor_id,
             excerpt_only=False, payload=text, error=error)
     if error:
@@ -566,12 +573,21 @@ def _send_chat(store: Store | None, tier: str, config: dict,
     if tier == "local" and config["provider"] != "ollama":
         from . import localmodel
         return localmodel.ask(store, system, text)
-    return _post_chat(_default_base_url(store, tier), config.get("api_key"), {
+    base_url = _default_base_url(store, tier)
+    payload = {
         "model": config["model_id"],
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": text}],
         "temperature": 0,
-    }, tier)
+    }
+    if tier == "cloud" and config.get("routing"):
+        if urllib.parse.urlparse(base_url).hostname != "openrouter.ai":
+            raise OrpheusError(
+                "cloud_provider_routing is set but the endpoint is not "
+                "OpenRouter, so the routing cannot be applied. Clear the "
+                "setting or point cloud_base_url at openrouter.ai.")
+        payload["provider"] = config["routing"]
+    return _post_chat(base_url, config.get("api_key"), payload, tier)
 
 
 def _post_chat(base_url: str, api_key: str | None, payload: dict,
@@ -693,6 +709,7 @@ def anthropic_extract(*, store: Store, document: dict, bundle: dict, text: str,
     if tier == "cloud":
         llm.assert_cloud_allowed(store, opt_in=opt_in, actor_id=actor_id)
     config = llm.model_config(store, tier)
+    _refuse_routing(config, "anthropic")
     if not config.get("api_key"):
         raise OrpheusError(
             "No API key for the cloud tier. Set ORPHEUS_CLOUD_API_KEY or "
@@ -896,7 +913,8 @@ def ask(*, store: Store, system: str, text: str, purpose: str, engine: str,
             # budget that counted only half of every call would be wrong in the
             # direction that matters.
             prompt_chars=len(system) + len(text),
-            provider=provider, model=model_id, document_id=document_id,
+            provider=(provider or "") + llm.routing_label(config.get("routing")),
+            model=model_id, document_id=document_id,
             # Whether only part of the document left the building. A caller
             # that truncates has to say so: the audit answers "what was sent",
             # and "all of it" is a different answer from "the first 12,000
@@ -917,6 +935,7 @@ def _ask_anthropic(store: Store, system: str, text: str, model_id: str,
             "The Anthropic SDK is not installed. `pip install "
             "'orpheus[anthropic]'`."
         ) from exc
+    _refuse_routing(config, "anthropic")
     if not config.get("api_key"):
         raise OrpheusError(
             "No API key for the cloud tier. Set ORPHEUS_CLOUD_API_KEY or "
@@ -940,6 +959,30 @@ def _ask_anthropic(store: Store, system: str, text: str, model_id: str,
                    if block.type == "text")
 
 
+def _refuse_routing(config: dict, engine: str) -> None:
+    """An engine with no way to pass the routing on must not run without it."""
+    if config.get("routing"):
+        raise OrpheusError(
+            f"cloud_provider_routing is set but the {engine} engine cannot "
+            "apply it. Use the llm or chat engine with an OpenRouter model, "
+            "or clear the setting.")
+
+
+def _apply_routing(model, kwargs: dict, routing: dict) -> None:
+    """Pass the provider routing to an OpenRouter model, or refuse.
+
+    Only OpenRouter understands it. Sending it to another model would either
+    fail obscurely or be ignored, and ignoring a residency setting is the one
+    outcome it exists to prevent.
+    """
+    if getattr(model, "needs_key", None) != "openrouter":
+        raise OrpheusError(
+            "cloud_provider_routing is set but this model is not an OpenRouter "
+            "model, so the routing cannot be applied. Use an openrouter/... "
+            "model or clear the setting.")
+    kwargs["provider"] = routing
+
+
 def _ask_llm(system: str, text: str, model_id: str, config: dict) -> str:
     try:
         import llm as llm_lib
@@ -953,6 +996,8 @@ def _ask_llm(system: str, text: str, model_id: str, config: dict) -> str:
         key = llm.model_key(model, config.get("api_key"))
         if key:
             kwargs["key"] = key
+    if config.get("routing"):
+        _apply_routing(model, kwargs, config["routing"])
     return model.prompt(text, **kwargs).text()
 
 
