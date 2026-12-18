@@ -237,6 +237,11 @@ selected page lights itself and its neighbours and dims the rest, a dragged
 node stays where it is put, and the zoom keeps the point under the cursor
 under the cursor.
 
+Above about 1,500 pages the same component hands drawing to Sigma (WebGL) with a
+ForceAtlas2 layout, because one DOM element per node stops scaling. It trades
+away dragging a single node and the dashed line (an unconfirmed relation is a
+paler line instead). `?renderer=svg|sigma` forces either.
+
 ```
 cd frontend && npm install && npm run build
 ```

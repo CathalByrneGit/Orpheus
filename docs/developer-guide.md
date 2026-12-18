@@ -312,6 +312,23 @@ orpheus/
 │   ├── gaps.py              # searches that found nothing, tracked and routed to curators
 │   ├── insights.py          # wiki health per domain; searches that found nothing
 │   ├── sources.py           # where each copy of a document was found; derived folders
+│   ├── amendments.py        # schema amendment candidates
+│   ├── asof.py              # valid time against record time
+│   ├── companion.py         # reading a document with the machine
+│   ├── tensions.py          # conflicts that survive review
+│   ├── corroboration.py     # when sources agree, and whether it means anything
+│   ├── graph.py             # the corpus as a network, from mentions up to pages
+│   ├── find.py              # ranked page-name search for the map and pickers
+│   ├── visibility.py        # who may see which part of the corpus-wide views
+│   ├── exposure.py          # what Datasette's own pages may show (default-deny)
+│   ├── redact.py            # removing a document, keeping the record it was here
+│   ├── obligations.py       # what falls due
+│   ├── questions.py         # questions the shape of the corpus raises
+│   ├── lint.py              # an adversarial pass over the store
+│   ├── record.py            # a person adding what the extractor missed
+│   ├── registry.py          # loading a public register
+│   ├── export_md.py         # the store as a markdown bundle
+│   ├── localmodel.py        # the local model as the core sees it
 │   ├── ontology.py          # surveying a corpus that has no bundle yet
 │   ├── rdf.py               # the ontology as OWL/Turtle, in and out
 │   ├── registers.py         # reference data, held apart from the corpus
