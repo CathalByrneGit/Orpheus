@@ -12,9 +12,11 @@ every corpus statistic computed over it.
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 from pathlib import Path
 
+from . import sources as sources_mod
 from . import textract
 from .audit import record_edit
 from .rubric import VISIBILITY
@@ -38,6 +40,39 @@ def storage_path_for(root: str | Path, file_hash: str, extension: str) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     suffix = f".{extension}" if extension else ""
     return directory / f"{file_hash}{suffix}"
+
+
+def _copy_durably(source: Path, destination: Path) -> None:
+    """Put an original where its hash says it lives, or not at all.
+
+    Written beside it, flushed to disk, then renamed into place, so a crash
+    leaves either no file or the whole one -- never half a PDF under a name that
+    claims to be its hash. The directory entry is flushed too, because a rename
+    that has not reached the disk can be lost along with the file it named.
+
+    A crash between the rename and the database commit leaves a stored file no
+    row points at. Reads cannot see it, and the next ingest of the same bytes
+    simply writes it again.
+    """
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    try:
+        with open(source, "rb") as reading, open(temporary, "wb") as writing:
+            shutil.copyfileobj(reading, writing, 1024 * 1024)
+            writing.flush()
+            os.fsync(writing.fileno())
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    try:
+        descriptor = os.open(destination.parent, os.O_RDONLY)
+    except OSError:
+        return  # a platform that cannot open a directory; the rename stands
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
 
 
 def hash_file(path: str | Path) -> str:
@@ -65,8 +100,16 @@ def _build_pages(page_texts: list[str]) -> list[dict]:
 
 def ingest(store: Store, path: str | Path, actor_id: str | None = None,
            storage_root: str | Path = "storage", filename: str | None = None,
-           visibility: str = "private") -> dict:
+           visibility: str = "private", ingest_id: str | None = None,
+           original_path: str | None = None, original_mtime: str | None = None,
+           source_kind: str = "api") -> dict:
     """Ingest one file.
+
+    `original_path` says where it was found, relative to what was ingested and
+    beginning with that folder's name; `ingest_id` ties it to a run that other
+    files share. Both are optional: a lone file gets a run of its own and its
+    filename as its path. Identical bytes found again add a *source* to the
+    existing document rather than vanishing -- see `sources.py`.
 
     Pages that yield too little text to be text are rendered to images and sent
     to the configured OCR provider. With no provider available they are recorded
@@ -90,22 +133,35 @@ def ingest(store: Store, path: str | Path, actor_id: str | None = None,
 
     file_hash = hash_file(path)
     existing = store.one(
-        "SELECT document_id, filename FROM documents WHERE file_hash = ?", (file_hash,))
+        "SELECT document_id, filename, redacted_at FROM documents "
+        "WHERE file_hash = ?", (file_hash,))
     if existing:
+        recorded = False
+        # Not onto a redacted document: its sources were deleted because a path
+        # can be a name, and writing one back would undo that.
+        if not existing["redacted_at"]:
+            with store.transaction():
+                run = ingest_id or sources_mod.begin_ingest(
+                    store, source_kind, None, actor_id)
+                recorded = sources_mod.note_duplicate(
+                    store, existing["document_id"], run,
+                    original_path or filename, original_mtime, actor_id)
         return {
             "document_id": existing["document_id"],
             "duplicate": True,
+            "source_recorded": recorded,
             "filename": existing["filename"],
             "n_pages": store.scalar(
                 "SELECT n_pages FROM documents WHERE document_id = ?",
                 (existing["document_id"],)),
             "message": (f"Identical content already ingested as "
-                        f"'{existing['filename']}'."),
+                        f"'{existing['filename']}'."
+                        + (" This location was recorded." if recorded else "")),
         }
 
     extension = Path(filename).suffix.lower().lstrip(".")
     stored = storage_path_for(storage_root, file_hash, extension)
-    shutil.copyfile(path, stored)
+    _copy_durably(path, stored)
 
     pages = _build_pages(textract.page_texts(stored, kind))
     document_id = new_id("doc")
@@ -144,6 +200,10 @@ def ingest(store: Store, path: str | Path, actor_id: str | None = None,
         record_edit(store, "documents", document_id, document_id, "ingest",
                     new={"filename": filename, "file_hash": file_hash},
                     actor_id=actor_id)
+        run = ingest_id or sources_mod.begin_ingest(store, source_kind, None,
+                                                    actor_id)
+        sources_mod.record_source(store, document_id, run,
+                                  original_path or filename, original_mtime)
 
     return {
         "document_id": document_id,

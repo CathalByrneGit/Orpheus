@@ -11,11 +11,13 @@
   } from "d3-force";
   import { onDestroy, onMount, untrack } from "svelte";
   import {
+    centreTransform,
     clampScale,
     fitTransform,
     isDimmed,
     isUnchecked,
     isVisible,
+    chooseRenderer,
     labelThreshold,
     movedBeyondThreshold,
     neighboursOf,
@@ -24,6 +26,7 @@
     shouldAnimate,
     type MapEdge,
     type MapNode,
+    type PageHit,
   } from "./graph";
   import { coloursForTypes } from "./palette";
 
@@ -36,9 +39,13 @@
     wikiPath: string;
     /** Where this page lives, so the panel can re-centre the map. */
     mapPath: string;
+    /** Where ranked page-name search lives. */
+    findPath: string;
+    /** `svg`, `sigma`, or nothing to choose by size. */
+    renderer?: string | null;
   }
 
-  let { nodes, edges, centre, wikiPath, mapPath }: Props = $props();
+  let { nodes, edges, centre, wikiPath, mapPath, findPath, renderer = null }: Props = $props();
 
   type SimNode = MapNode & SimulationNodeDatum;
   type SimEdge = SimulationLinkDatum<SimNode> & MapEdge;
@@ -51,6 +58,15 @@
   // that the initial value is the one meant, rather than leaving a warning
   // that suggests these should have been reactive.
   const initial = untrack(() => ({ nodes, edges }));
+  // Chosen once: the two renderers keep different state, and swapping one for
+  // the other under a reader mid-selection would lose it.
+  const webgl = chooseRenderer(initial.nodes.length, untrack(() => renderer)) === "sigma";
+  // Loaded only when it is used: Sigma and graphology are most of the bundle,
+  // and a corpus small enough for the SVG renderer should not download them.
+  type SigmaModule = typeof import("./SigmaCanvas.svelte");
+  let SigmaView = $state<SigmaModule["default"] | null>(null);
+  let sigma: { focus: (id: string) => void } | undefined = $state();
+  if (webgl) import("./SigmaCanvas.svelte").then((m) => (SigmaView = m.default));
 
   const colours = coloursForTypes(initial.nodes.map((n) => n.type_id));
   const types = [...colours.keys()];
@@ -121,6 +137,9 @@
     });
     observer.observe(frame);
 
+    // Sigma lays itself out and draws its own frames; none of what follows applies.
+    if (webgl) return () => observer.disconnect();
+
     const reduce =
       typeof matchMedia !== "function" ||
       matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -165,6 +184,65 @@
       for (let i = 0; i < TICKS; i++) sim.tick();
       ticked += 1;
       fit();
+    }
+  }
+
+  // -- search ---------------------------------------------------------------
+
+  let query = $state("");
+  let hits = $state<PageHit[]>([]);
+  let searched = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let latest = 0;
+
+  function onQuery() {
+    clearTimeout(timer);
+    if (!query.trim()) {
+      hits = [];
+      searched = false;
+      return;
+    }
+    // Debounced, and a slow answer to an older query must not overwrite a
+    // newer one.
+    timer = setTimeout(async () => {
+      const mine = ++latest;
+      const res = await fetch(`${findPath}?q=${encodeURIComponent(query)}&limit=8`);
+      if (!res.ok || mine !== latest) return;
+      hits = (await res.json()).hits;
+      searched = true;
+    }, 150);
+  }
+
+  function pick(hit: PageHit) {
+    const node = byId.get(hit.entity_id);
+    if (!node) {
+      // Not in this view (an ego map, or past its depth): re-centre on it.
+      window.location.href = `${mapPath}?entity=${hit.entity_id}&depth=2`;
+      return;
+    }
+    // A filter hiding the page would make the pick look like it did nothing.
+    if (hiddenTypes.has(node.type_id) || (hideIsolates && !node.degree)) {
+      const next = new Set(hiddenTypes);
+      next.delete(node.type_id);
+      hiddenTypes = next;
+      hideIsolates = false;
+    }
+    selected = node;
+    if (webgl) sigma?.focus(node.entity_id);
+    else transform = centreTransform({ x: node.x ?? 0, y: node.y ?? 0 }, transform, width, HEIGHT);
+    hits = [];
+    searched = false;
+    query = "";
+  }
+
+  function searchKey(event: KeyboardEvent) {
+    if (event.key === "Enter" && hits.length) {
+      event.preventDefault();
+      pick(hits[0]);
+    } else if (event.key === "Escape") {
+      hits = [];
+      searched = false;
+      query = "";
     }
   }
 
@@ -257,6 +335,34 @@
     );
 </script>
 
+<div class="finder">
+  <input
+    type="search"
+    placeholder="Find a page by name"
+    aria-label="Find a page by name"
+    autocomplete="off"
+    bind:value={query}
+    oninput={onQuery}
+    onkeydown={searchKey}
+  />
+  {#if hits.length}
+    <ul class="hits" role="listbox">
+      {#each hits as hit (hit.entity_id)}
+        <li>
+          <button type="button" onclick={() => pick(hit)}>
+            {hit.canonical_name}
+            <span class="meta">
+              {hit.type_id}{#if hit.matched}, also written &ldquo;{hit.matched}&rdquo;{/if}{#if !byId.has(hit.entity_id)}, not in this view{/if}
+            </span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {:else if searched}
+    <p class="hint">No page by that name.</p>
+  {/if}
+</div>
+
 <div class="legend">
   {#if alone}
     <label>
@@ -275,14 +381,41 @@
       {type}
     </label>
   {/each}
-  <span class="key">faded = nobody has confirmed the page; dashed = nobody has confirmed the relation</span>
+  <span class="key">
+    {#if webgl}
+      pale node = nobody has confirmed the page; pale line = nobody has confirmed the relation
+    {:else}
+      faded = nobody has confirmed the page; dashed = nobody has confirmed the relation
+    {/if}
+  </span>
 </div>
 
 <div class="layout">
   <div class="canvas">
+    {#if webgl}
+      <div class="frame webgl" data-renderer="sigma" bind:this={frame}>
+        {#if SigmaView}
+        <SigmaView
+          bind:this={sigma}
+          nodes={initial.nodes}
+          edges={initial.edges}
+          {colours}
+          {centre}
+          selectedId={selected?.entity_id ?? null}
+          {hiddenTypes}
+          {hideIsolates}
+          height={HEIGHT}
+          onSelect={(id) => (selected = id ? (byId.get(id) ?? null) : null)}
+        />
+        {:else}
+          <p class="hint" style:height="{HEIGHT}px">Drawing {initial.nodes.length} pages&hellip;</p>
+        {/if}
+      </div>
+    {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       class="frame"
+      data-renderer="svg"
       bind:this={frame}
       role="application"
       aria-label="The corpus as a map"
@@ -348,10 +481,16 @@
         </g>
       </svg>
     </div>
+    {/if}
     <p class="hint">
-      Drag to pan, scroll to zoom, drag a node to move it. Click a node for what the
-      store holds about it. Size is the number of relations; a dashed edge is one
-      nobody has confirmed.
+      {#if webgl}
+        Drag to pan, scroll to zoom. Click a node for what the store holds about it.
+        Size is the number of relations; a pale line is one nobody has confirmed.
+      {:else}
+        Drag to pan, scroll to zoom, drag a node to move it. Click a node for what the
+        store holds about it. Size is the number of relations; a dashed edge is one
+        nobody has confirmed.
+      {/if}
     </p>
   </div>
 
@@ -392,6 +531,39 @@
 </div>
 
 <style>
+  .finder {
+    position: relative;
+    margin-bottom: 0.6em;
+    max-width: 26em;
+  }
+  .finder input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .hits {
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    background: #fff;
+    border: 1px solid #ddd;
+  }
+  .hits button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    padding: 0.4em 0.6em;
+    cursor: pointer;
+  }
+  .hits button:hover,
+  .hits button:focus {
+    background: #f3f3f3;
+  }
   .legend {
     margin-bottom: 0.5em;
     font-size: 0.9em;

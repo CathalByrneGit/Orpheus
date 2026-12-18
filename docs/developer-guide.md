@@ -304,7 +304,16 @@ orpheus/
 │   ├── review.py            # steps 6/8, schema amendment queue, staleness
 │   ├── concepts.py          # step 7, versioned rule concepts and scores
 │   ├── analysis.py          # step 9, corpus escalation
+│   ├── domains.py           # who decides on which pages (stewardship)
+│   ├── mcp_server.py        # MCP tools over the HTTP API; the SDK is an optional extra
+│   ├── feedback.py          # notes on pages, from agents, for their curators
+│   ├── ontology_eval.py     # `orpheus eval`: with-and-without-the-wiki retrieval comparison
+│   ├── authority.py         # how far a page can be trusted; ranks what the agent reads first
+│   ├── gaps.py              # searches that found nothing, tracked and routed to curators
+│   ├── insights.py          # wiki health per domain; searches that found nothing
+│   ├── sources.py           # where each copy of a document was found; derived folders
 │   ├── ontology.py          # surveying a corpus that has no bundle yet
+│   ├── rdf.py               # the ontology as OWL/Turtle, in and out
 │   ├── registers.py         # reference data, held apart from the corpus
 │   │                        # (expose_column: a JSON key -> indexed column)
 │   ├── scheduled.py         # the tasks a clock can run, and the actor it runs as
@@ -323,8 +332,8 @@ orpheus/
 ├── plugins/orpheus_cron.py  # scheduled tasks, if datasette-cron is installed
 ├── plugins/orpheus_paper.py # Orpheus references inside datasette-paper
 │   └── ../paper/            # the hand-written ES module that renders them
-├── frontend/                # the map's front end: Svelte + Vite + d3-force
-│   └── src/lib/             # Map.svelte, and the pure rules its tests pin
+├── frontend/                # the map's front end: Svelte + Vite; d3-force draws up to ~1,500 pages as SVG, Sigma (WebGL) above that
+│   └── src/lib/             # Map.svelte, SigmaCanvas.svelte, and the pure rules its tests pin
 ├── templates/               # the two pages
 │   ├── entities.py          # mentions -> entities; the wiki page projection
 │   ├── search.py            # full-text search, and unlinked mentions

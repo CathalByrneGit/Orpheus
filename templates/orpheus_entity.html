@@ -15,6 +15,14 @@
   {%- if page.aliases %}<br>also written: {{ page.aliases|join(', ') }}{% endif %}
 </p>
 
+{% set cur = page.curation %}
+{% if cur.domain %}
+<p class="o-stewarded">{{ cur.domain.name }}
+  {%- if cur.stewarded %} &middot; decided by {{ cur.curators|map(attribute='display_name')|join(', ') }}
+  {%- if not cur.can_curate %}. You can read this page and propose changes; a curator confirms them.{% endif %}
+  {%- endif %}</p>
+{% endif %}
+
 {% if page.caveat %}
 <details class="why"><summary>Sources were matched by name. Check before relying on this page.</summary>
 <p>{{ page.caveat }}</p>
@@ -23,6 +31,7 @@
 
 {# The one part of the page that is not from a document, kept visibly apart. #}
 <h2>Notes</h2>
+{% if cur.can_curate %}
 <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
   <input type="hidden" name="action" value="describe">
@@ -33,6 +42,11 @@
   </p>
   <p><button type="submit">Save notes</button></p>
 </form>
+{% elif page.description %}
+<p>{{ page.description }}</p>
+{% else %}
+<p class="muted">None.</p>
+{% endif %}
 
 {# Conflicts go above the facts, not below them and not behind a disclosure.
    A page that lists two contradictory values in the same voice reads as though
@@ -191,6 +205,7 @@ changed, and both documents were right when they were written.</p>
     {{ m.evidence.excerpt }}
   </blockquote>
   {% endif %}
+  {% if page.curation.can_curate %}
   <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post" style="display:inline">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
     <input type="hidden" name="entity_id" value="{{ entity.entity_id }}">
@@ -201,6 +216,7 @@ changed, and both documents were right when they were written.</p>
     {% endif %}
     <button type="submit" name="action" value="unlink">Not this</button>
   </form>
+  {% endif %}
 </div>
 {% endmacro %}
 
@@ -217,6 +233,7 @@ changed, and both documents were right when they were written.</p>
 </details>
 {% endif %}
 
+{% if cur.can_curate %}
 <h2>This page</h2>
 <form action="{{ urls.path('/-/orpheus/wiki/act') }}" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
@@ -229,6 +246,17 @@ changed, and both documents were right when they were written.</p>
     <input type="text" name="note" placeholder="why (optional)" style="width:22em">
     <button type="submit" name="action" value="confirm">Confirm this is one real thing</button>
     <button type="submit" name="action" value="reject">Reject</button>
+  </p>
+  <input type="hidden" name="back" value="/-/orpheus/wiki/{{ entity.entity_id }}">
+  <p>
+    <label>Domain
+      <select name="target">
+        <option value="">follow the type{% if cur.domain %} ({{ cur.domain.name }}){% endif %}</option>
+        {% for d in domains %}<option value="{{ d.domain_id }}">{{ d.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" name="action" value="move_page"
+            formaction="{{ urls.path('/-/orpheus/domains/act') }}">Move</button>
   </p>
 </form>
 
@@ -253,5 +281,6 @@ changed, and both documents were right when they were written.</p>
   steps on purpose: unlink what belongs elsewhere, then make its page.</p>
 </details>
 </form>
+{% endif %}
 {% endif %}
 {% endblock %}

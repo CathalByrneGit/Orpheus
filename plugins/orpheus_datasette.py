@@ -272,13 +272,20 @@ def register_routes():
         (r"^/-/orpheus/lint$", lint_page),
         (r"^/-/orpheus/network$", network_page),
         (r"^/-/orpheus/map$", map_page),
+        (r"^/-/orpheus/find$", find_json),
         (r"^/-/orpheus/static/(?P<path>.*)$", static_asset),
         (r"^/-/orpheus/registers$", registers_page),
         (r"^/-/orpheus/registers/act$", registers_act),
         (r"^/-/orpheus/ontology$", ontology_page),
         (r"^/-/orpheus/ontology/act$", ontology_act),
+        (r"^/-/orpheus/ontology/export$", ontology_export),
         (r"^/-/orpheus/questions$", questions_page),
         (r"^/-/orpheus/questions/act$", questions_act),
+        (r"^/-/orpheus/domains$", domains_page),
+        (r"^/-/orpheus/insights$", insights_page),
+        (r"^/-/orpheus/gaps$", gaps_page),
+        (r"^/-/orpheus/gaps/act$", gaps_act),
+        (r"^/-/orpheus/domains/act$", domains_act),
         (r"^/-/orpheus/wiki$", wiki_index),
         (r"^/-/orpheus/wiki/queue$", wiki_queue),
         (r"^/-/orpheus/wiki/act$", wiki_act),
@@ -554,6 +561,123 @@ async def read_act(datasette, request):
     return _redirect(datasette, back, error=f"Unknown action {action!r}.")
 
 
+async def insights_page(datasette, request):
+    """How healthy the wiki is."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    status, found = await _call(datasette, request, "GET", "/insights")
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=found["error"]["message"])
+    return await _render(datasette, request, "orpheus_insights.html", {
+        "h": found, "error": request.args.get("error"),
+        "note": request.args.get("note")})
+
+
+async def gaps_page(datasette, request):
+    """Questions the wiki could not answer."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    state = request.args.get("status") or "open"
+    status, found = await _call(datasette, request, "GET", "/gaps", {"status": state})
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=found["error"]["message"])
+    # One set of tabs over two queues that name "done" differently.
+    _, notes = await _call(datasette, request, "GET", "/feedback",
+                           {"status": {"answered": "addressed"}.get(state, state)})
+    return await _render(datasette, request, "orpheus_gaps.html", {
+        "found": found, "state": found["status"],
+        "feedback": (notes or {}).get("feedback", []),
+        "error": request.args.get("error"), "note": request.args.get("note")})
+
+
+async def gaps_act(datasette, request):
+    """Every write the gaps page and Insights make."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    if request.method != "POST":
+        return _redirect(datasette, "/-/orpheus/gaps")
+    form = await request.post_vars()
+    action = form.get("action")
+    gap_id = form.get("gap_id") or ""
+    back = "/-/orpheus/insights" if form.get("back") == "insights" else "/-/orpheus/gaps"
+    routes = {
+        "track": ("/gaps", {"query_key": form.get("query_key")}),
+        "route": (f"/gaps/{gap_id}/route", {"domain_id": form.get("domain_id")}),
+        "answer": (f"/gaps/{gap_id}/settle",
+                   {"status": "answered", "note": form.get("note"),
+                    "entity_id": form.get("entity_id")}),
+        "dismiss": (f"/gaps/{gap_id}/settle",
+                    {"status": "dismissed", "note": form.get("note")}),
+        "reopen": (f"/gaps/{gap_id}/reopen", {}),
+        "fb_addressed": (f"/feedback/{form.get('feedback_id')}/settle",
+                         {"status": "addressed", "note": form.get("note")}),
+        "fb_dismiss": (f"/feedback/{form.get('feedback_id')}/settle",
+                       {"status": "dismissed", "note": form.get("note")}),
+        "fb_reopen": (f"/feedback/{form.get('feedback_id')}/reopen", {}),
+    }
+    if action not in routes:
+        return _redirect(datasette, back, error=f"Unknown action {action!r}.")
+    path, body = routes[action]
+    status, result = await _call(datasette, request, "POST", path, body)
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    return _redirect(datasette, back, note="Done.")
+
+
+async def domains_page(datasette, request):
+    """Who decides on which pages."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    status, found = await _call(datasette, request, "GET", "/domains")
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=found["error"]["message"])
+    for d in found["domains"]:
+        # Worked out here: Datasette's async Jinja makes `map()` an async
+        # generator, which `in` cannot test against.
+        have = {c["actor_id"] for c in d["curators"]}
+        d["addable"] = [p for p in found["people"] if p["actor_id"] not in have]
+    return await _render(datasette, request, "orpheus_domains.html", {
+        "domains": found["domains"], "types": found["types"],
+        "people": found["people"], "mine": found["mine"],
+        "can_admin": found["can_admin"],
+        "error": request.args.get("error"), "note": request.args.get("note"),
+    })
+
+
+async def domains_act(datasette, request):
+    """Every write the domains page makes."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    if request.method != "POST":
+        return _redirect(datasette, "/-/orpheus/domains")
+    form = await request.post_vars()
+    action = form.get("action")
+    domain_id = form.get("domain_id") or ""
+    back = form.get("back") or "/-/orpheus/domains"
+
+    routes = {
+        "create": ("/domains", {"name": form.get("name"),
+                                "description": form.get("description")}),
+        "update": (f"/domains/{domain_id}/update",
+                   {"name": form.get("name"), "description": form.get("description")}),
+        "retire": (f"/domains/{domain_id}/retire", {}),
+        "assign_type": (f"/domains/{domain_id}/types", {"type_id": form.get("type_id")}),
+        "remove_type": (f"/domains/types/{form.get('type_id')}/remove", {}),
+        "add_curator": (f"/domains/{domain_id}/curators",
+                        {"actor_id": form.get("actor_id")}),
+        "remove_curator": (f"/domains/{domain_id}/curators/{form.get('actor_id')}/remove", {}),
+        "move_page": (f"/entities/{form.get('entity_id')}/domain",
+                      {"domain_id": form.get("target") or ""}),
+    }
+    if action not in routes:
+        return _redirect(datasette, back, error=f"Unknown action {action!r}.")
+    path, body = routes[action]
+    status, result = await _call(datasette, request, "POST", path, body)
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    return _redirect(datasette, back, note="Done.")
+
+
 async def wiki_index(datasette, request):
     """The wiki's front page: what needs doing, and a way in.
 
@@ -566,8 +690,11 @@ async def wiki_index(datasette, request):
         return Response.text("Sign in to use Orpheus.", status=403)
 
     query = request.args.get("q") or ""
+    domain_id = request.args.get("domain") or ""
     _, listing = await _call(datasette, request, "GET", "/entities",
-                             {"q": query, "limit": "50"})
+                             {"q": query, "limit": "50",
+                              **({"domain_id": domain_id} if domain_id else {})})
+    _, domain_list = await _call(datasette, request, "GET", "/domains")
     _, queue = await _call(datasette, request, "GET", "/mentions/unlinked",
                            {"limit": "200"})
     # The split the queue cannot show: once every mention has a home it is
@@ -584,6 +711,8 @@ async def wiki_index(datasette, request):
     return await _render(datasette, request, "orpheus_wiki.html", {
         "entities": entities,
         "query": query,
+        "domain_id": domain_id,
+        "domains": (domain_list or {}).get("domains", []),
         "queue_size": len((queue or {}).get("mentions", [])),
         "unreviewed": [e for e in entities if e["status"] == "unconfirmed"],
         "duplicates": (dupes or {}).get("pairs", []),
@@ -618,8 +747,10 @@ async def entity_page(datasette, request):
 
     _, others = await _call(datasette, request, "GET", "/entities",
                             {"type_id": page["entity"]["type_id"], "limit": "200"})
+    _, domain_list = await _call(datasette, request, "GET", "/domains")
     return await _render(datasette, request, "orpheus_entity.html", {
         "page": page,
+        "domains": (domain_list or {}).get("domains", []),
         "entity": page["entity"],
         "confirmed": confirmed,
         "proposed": proposed,
@@ -901,6 +1032,24 @@ async def map_page(datasette, request):
     })
 
 
+async def find_json(datasette, request):
+    """Ranked page names for the pickers on the map and the network page."""
+    if not request.actor:
+        return Response.json({"error": "Sign in to use Orpheus."}, status=403)
+    params = {key: request.args[key] for key in ("q", "limit", "type_id")
+              if request.args.get(key)}
+    status, found = await _call(datasette, request, "GET", "/graph/find", params)
+    return Response.json(found, status=status)
+
+
+def _end_name(paths, end: int):
+    """The name at one end of a traced path, for refilling the picker."""
+    try:
+        return paths["paths"][0]["entities"][end]["name"]
+    except (TypeError, KeyError, IndexError):
+        return None
+
+
 async def network_page(datasette, request):
     """The structural view. Administrator-only in the core, rendered as told."""
     if not request.actor:
@@ -935,6 +1084,9 @@ async def network_page(datasette, request):
         "paths": paths,
         "path_from": path_from,
         "path_to": path_to,
+        # The picker shows a name, not the id the form carries.
+        "path_from_name": _end_name(paths, 0),
+        "path_to_name": _end_name(paths, -1),
         "exact": bool(request.args.get("exact")),
         "error": request.args.get("error") or path_error,
     })
@@ -1087,6 +1239,21 @@ async def ontology_page(datasette, request):
         "error": request.args.get("error"),
         "note": request.args.get("note"),
     })
+
+
+async def ontology_export(datasette, request):
+    """The ontology as a Turtle download."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    params = {key: request.args[key] for key in ("facts", "base")
+              if request.args.get(key)}
+    status, out = await _call(datasette, request, "GET", "/ontology/export", params)
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus/ontology",
+                         error=out["error"]["message"])
+    return Response(out["content"], content_type="text/turtle; charset=utf-8",
+                    headers={"content-disposition":
+                             f'attachment; filename="{out["filename"]}"'})
 
 
 async def ontology_act(datasette, request):
@@ -1466,10 +1633,15 @@ async def index_page(datasette, request):
     if not request.actor:
         return Response.text("Sign in to use Orpheus.", status=403)
 
-    _, documents = await _call(datasette, request, "GET", "/documents")
+    folder = request.args.get("folder") or ""
+    _, documents = await _call(datasette, request, "GET", "/documents",
+                               {"folder": folder} if folder else {})
     _, capabilities = await _call(datasette, request, "GET", "/capabilities")
     return await _render(datasette, request, "orpheus_index.html", {
         "documents": (documents or {}).get("documents", []),
+        "folders": (documents or {}).get("folders", []),
+        "breadcrumb": (documents or {}).get("breadcrumb", []),
+        "folder": (documents or {}).get("parent", ""),
         "capabilities": capabilities,
         "error": request.args.get("error"),
         "uploaded": request.args.get("uploaded"),
@@ -1484,6 +1656,10 @@ async def search_page(datasette, request):
                                   {"q": request.args.get("q") or ""})
     if status != 200:
         return _redirect(datasette, "/-/orpheus", error=results["error"]["message"])
+    if results["q"] and not (results["pages"] or results["documents"]
+                             or results["text"]):
+        # Noted for Insights. A failure here is not the reader's problem.
+        await _call(datasette, request, "POST", "/search/miss", {"q": results["q"]})
     return await _render(datasette, request, "orpheus_search.html",
                          {"results": results})
 
@@ -1567,7 +1743,11 @@ async def upload(datasette, request):
             tmp = Path(handover.name) / "upload"
             tmp.write_bytes(await uploaded.read())
             await uploaded.close()
-            payload = {"path": str(tmp), "filename": uploaded.filename}
+            payload = {"path": str(tmp), "filename": uploaded.filename,
+                       "source_kind": "upload",
+                       # A label for where it came from. Cleaned by `sources`
+                       # and never used as a path.
+                       "original_path": uploaded.filename}
         else:
             # Still supported: a watched drop-directory hands over a path rather
             # than pushing bytes through a browser.
@@ -1585,7 +1765,9 @@ async def upload(datasette, request):
         if document.get("duplicate"):
             return _redirect(datasette, target,
                              note="That content was already ingested; showing "
-                                  "the existing document.")
+                                  "the existing document."
+                                  + (" This location was recorded."
+                                     if document.get("source_recorded") else ""))
 
         # Classification is a convenience; losing it should not stop the person
         # reaching a document that ingested successfully.

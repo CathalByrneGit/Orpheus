@@ -1,0 +1,12 @@
+SERVICES AGREEMENT
+
+Reference: HSE/2023/0117
+
+This Agreement is made on 1 April 2023 between Ardmore Digital Limited
+(company number 482991) of 12 Ushers Quay, Dublin 8 ("the Supplier") and the
+Health Service Executive ("the Buyer").
+
+1. The Supplier shall provide the managed hosting services described in
+Schedule 1.
+2. The total contract value is EUR 250,000.
+3. This Agreement ends on 31 March 2025 unless extended in writing.

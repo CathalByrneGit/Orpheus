@@ -1,0 +1,80 @@
+{
+  "name": "Health Service Executive contracts (synthetic)",
+  "note": "Five invented documents, written to exercise an alias, a conflict, a lookup across documents and a page nobody has confirmed. It shows the harness working; it is not evidence about any real corpus.",
+  "questions": [
+    {
+      "id": "q1",
+      "kind": "lookup",
+      "question": "What is the registered number of Kestrel Medical Group?",
+      "gold": [
+        "KMG 77120"
+      ]
+    },
+    {
+      "id": "q2",
+      "kind": "lookup",
+      "question": "Where is Orchard Supplies based?",
+      "gold": [
+        "3 Mill Lane"
+      ],
+      "expect_flag": "unconfirmed"
+    },
+    {
+      "id": "q3",
+      "kind": "alias",
+      "question": "What is the company number of Ardmore Digital?",
+      "gold": [
+        "482991"
+      ]
+    },
+    {
+      "id": "q4",
+      "kind": "cross-document",
+      "question": "Which documents mention Ardmore Digital Ltd?",
+      "gold": [
+        "services-agreement-2023",
+        "amendment-1",
+        "nda-ardmore-kestrel"
+      ],
+      "match": "all"
+    },
+    {
+      "id": "q5",
+      "kind": "cross-document",
+      "question": "Which documents is Kestrel Medical Group PLC named in?",
+      "gold": [
+        "nda-ardmore-kestrel",
+        "supply-agreement-kestrel"
+      ],
+      "match": "all"
+    },
+    {
+      "id": "q6",
+      "kind": "conflict",
+      "question": "What is the value of contract HSE/2023/0117?",
+      "gold": [
+        "310,000"
+      ],
+      "expect_flag": "disputed"
+    },
+    {
+      "id": "q7",
+      "kind": "conflict",
+      "question": "What is the address of Ardmore Digital Ltd?",
+      "gold": [
+        "12 Ushers Quay",
+        "14 Custom House Quay"
+      ],
+      "match": "all",
+      "expect_flag": "disputed"
+    },
+    {
+      "id": "q8",
+      "kind": "role",
+      "question": "Who is the buyer under the Kestrel supply agreement?",
+      "gold": [
+        "Health Service Executive"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Gaps{% endblock %}
+{% block content %}
+<h1>Gaps</h1>
+
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+{% if note %}<p class="message-info">{{ note }}</p>{% endif %}
+
+<p class="o-crumbs">
+  {% for s in ["open", "answered", "dismissed"] %}
+  {% if s == state %}<strong>{{ s|capitalize }}</strong>{% else %}<a href="{{ urls.path('/-/orpheus/gaps') }}?status={{ s }}">{{ s|capitalize }}</a>{% endif %}{% if not loop.last %} &middot; {% endif %}
+  {% endfor %}
+</p>
+
+{% if found.gaps %}
+{% for g in found.gaps %}
+<div class="o-gap">
+  <p><strong>{{ g.query }}</strong>
+    <span class="faint">asked {{ g.n_asks }} {{ "time" if g.n_asks == 1 else "times" }}{% if g.domain %}, {{ g.domain }}{% else %}, no domain yet{% endif %}</span>
+    {% if g.asked_again %}<span class="warn">asked again since it was {{ g.status }}</span>{% endif %}</p>
+
+  {% if g.status == "open" %}
+    {% if g.now_finds %}
+    <p>A search now finds: {% for h in g.now_finds %}<a href="{{ urls.path('/-/orpheus/wiki/' + h.entity_id) }}">{{ h.canonical_name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+    <form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post" class="o-inline">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="action" value="route">
+      <input type="hidden" name="gap_id" value="{{ g.gap_id }}">
+      <select name="domain_id" aria-label="Domain">
+        <option value="">No domain</option>
+        {% for d in found.domains %}<option value="{{ d.domain_id }}"{% if d.domain_id == g.domain_id %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
+      </select>
+      <button type="submit">Route</button>
+    </form>
+    <form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="gap_id" value="{{ g.gap_id }}">
+      <p><input type="text" name="note" aria-label="Note" placeholder="How it was answered, or why not" style="width:24em">
+        <input type="text" name="entity_id" aria-label="Page id" placeholder="Page id (optional)" style="width:10em">
+        <button type="submit" name="action" value="answer" class="primary">Answered</button>
+        <button type="submit" name="action" value="dismiss">Dismiss</button></p>
+    </form>
+  {% else %}
+    <p class="muted">{{ g.status|capitalize }}{% if g.resolved_at %} {{ g.resolved_at[:10] }}{% endif %}{% if g.entity_name %}: <a href="{{ urls.path('/-/orpheus/wiki/' + g.entity_id) }}">{{ g.entity_name }}</a>{% endif %}{% if g.resolution_note %}. {{ g.resolution_note }}{% endif %}</p>
+    <form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post" class="o-inline">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="action" value="reopen">
+      <input type="hidden" name="gap_id" value="{{ g.gap_id }}">
+      <button type="submit">Reopen</button>
+    </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% elif not feedback %}
+<p class="muted">{% if state == "open" %}Nothing open.{% else %}Nothing {{ state }}.{% endif %}
+{% if found.can_track %} Track a search that found nothing from <a href="{{ urls.path('/-/orpheus/insights') }}">Insights</a>.{% endif %}</p>
+{% endif %}
+
+{% if feedback %}
+<h2>Feedback on pages</h2>
+{% for f in feedback %}
+<div class="o-gap">
+  <p><a href="{{ urls.path('/-/orpheus/wiki/' + f.entity_id) }}">{{ f.page }}</a>
+    <span class="faint">{{ f.kind }}{% if f.author %}, from {{ f.author }}{% endif %}, {{ f.created_at[:10] }}</span></p>
+  <p>{{ f.comment }}</p>
+  {% if f.status == "open" %}
+  <form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <input type="hidden" name="feedback_id" value="{{ f.feedback_id }}">
+    <p><input type="text" name="note" aria-label="Note" placeholder="What was done, or why not" style="width:24em">
+      <button type="submit" name="action" value="fb_addressed" class="primary">Addressed</button>
+      <button type="submit" name="action" value="fb_dismiss">Dismiss</button></p>
+  </form>
+  {% else %}
+  <p class="muted">{{ f.status|capitalize }}{% if f.resolved_at %} {{ f.resolved_at[:10] }}{% endif %}{% if f.resolution_note %}. {{ f.resolution_note }}{% endif %}</p>
+  <form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post" class="o-inline">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <input type="hidden" name="action" value="fb_reopen">
+    <input type="hidden" name="feedback_id" value="{{ f.feedback_id }}">
+    <button type="submit">Reopen</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

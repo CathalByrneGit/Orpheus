@@ -307,6 +307,31 @@ def test_recording_a_comparison_never_merges(two_pages):
         store.close()
 
 
+def test_recording_a_comparison_is_the_curators_where_a_domain_has_them(two_pages):
+    from orpheus import domains
+    from orpheus.visibility import Reader
+
+    db = list(two_pages.databases.values())[-1]
+    store = connect(db.path, force_lock=True, migrate=False)
+    try:
+        store.insert("actors", {"actor_id": "act_c", "display_name": "Cy",
+                                "is_admin": 0, "created_at": "2026-01-01T00:00:00Z"})
+        finance = domains.create_domain(store, "Finance", "act_a")
+        domains.assign_type(store, finance, "Company", "act_a")
+        check = agent._curates_pages("ent_a", "ent_b")
+        cy = {"actor_id": "act_c", "is_admin": False}
+        # Open until somebody is made responsible.
+        check(store, Reader(store, cy), cy)
+        domains.add_curator(store, finance, "act_a", "act_a")
+        from orpheus.utils import PermissionDenied
+        with pytest.raises(PermissionDenied, match="Ada"):
+            check(store, Reader(store, cy), cy)
+        check(store, Reader(store, ADMIN), {"actor_id": "act_a", "is_admin": False})
+        check(store, Reader(store, cy), {"actor_id": "act_x", "is_admin": True})
+    finally:
+        store.close()
+
+
 def test_a_status_the_vocabulary_does_not_have_is_refused(two_pages):
     result = call(agent.record_comparison, two_pages, context=_Answer(True), entity_id="ent_a",
                   other_entity_id="ent_b", status="probably",
@@ -491,3 +516,25 @@ def test_the_model_is_the_one_chosen_for_the_job(monkeypatch, config, expected):
     assert plugin.pick(_Served(), "orpheus") == expected
 
 
+
+
+# -- ranking by authority ----------------------------------------------------
+
+def test_a_found_page_says_how_far_to_rely_on_it_and_why(paged):
+    served, entity_id = paged
+    result = call(agent.find_entity, served, query="Ardmore")
+    page = next(p for p in result["pages"] if p["entity_id"] == entity_id)
+    # One unconfirmed extraction from one document: the honest label, with the
+    # reason, and the page's own status alongside it rather than replaced by it.
+    assert page["authority"] == "single-source"
+    assert page["page_status"] == "unconfirmed"
+    assert page["n_documents"] == 1 and page["disputed"] is False
+    assert page["why"] and "one document" in page["why"][0]
+    assert "A high rank is not a confirmation" in result["reading"]
+
+
+def test_a_stranger_gets_no_ranking_for_a_page_they_cannot_see(paged):
+    served, _ = paged
+    result = call(agent.find_entity, served, who=STRANGER, query="Ardmore")
+    assert result["pages"] == []
+    _says_nothing_private(result, asked=["Ardmore"])

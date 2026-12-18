@@ -29,7 +29,10 @@ from orpheus.utils import NotFound, OrpheusError
 # Every one of these appears in the document below and nowhere else in the
 # store, so finding any of them afterwards is a leak with a name.
 SECRETS = ("Ardmore Digital Limited", "Nuala Ryan", "12 Ushers Quay",
-           "482991", "Bergamot House", "nuala.ryan@example.invalid")
+           "482991", "Bergamot House", "nuala.ryan@example.invalid",
+           # Only ever appears in the folder name the file was found under. A
+           # path is often a name, so it has to go with the document.
+           "Hollis Family Trust")
 
 DOCUMENT = f"""SERVICES AGREEMENT
 
@@ -105,8 +108,10 @@ def corpus(store, tmp_path):
     for name, text in (("secret", DOCUMENT), ("other", OTHER)):
         path = tmp_path / f"{name}.txt"
         path.write_text(text)
-        result = ingest.ingest(store, path, actor_id="act_owner",
-                               storage_root=tmp_path / "storage")
+        result = ingest.ingest(
+            store, path, actor_id="act_owner", storage_root=tmp_path / "storage",
+            original_path=(f"{SECRETS[6]}/{name}.txt" if name == "secret"
+                           else f"Shared/{name}.txt"))
         ids[name] = result["document_id"]
         extract_mod.extract(store, ids[name], tier="local", actor_id="act_owner")
     entities.propose_entities(store, actor_id="act_owner")
@@ -389,3 +394,37 @@ def test_the_lint_does_not_report_a_deliberate_removal_as_a_problem(corpus):
     findings = lint_mod.unavailable_originals(store)
     assert len(findings) == 1
     assert findings[0]["where"]["document_id"] == corpus["ids"]["other"]
+
+
+# -- rows that point at a page that is about to go ----------------------------
+
+def test_a_page_with_a_domain_and_a_gap_answered_with_it_can_still_be_redacted(corpus):
+    """A page that is deleted must not be held up by what refers to it.
+
+    Foreign keys are enforced, so a redaction that tried to delete a page still
+    named by a domain assignment or an answered gap would fail outright -- and
+    an erasure request that cannot be carried out is the failure redaction exists
+    to prevent. What refers to the page goes with it; what a person wrote about
+    it survives only where it no longer names the page.
+    """
+    from orpheus import domains as dom, gaps, insights
+    store = corpus["store"]
+    page = store.scalar("SELECT entity_id FROM entities WHERE canonical_name = ?",
+                        (SECRETS[1],))
+    domain = dom.create_domain(store, "Legal", "act_owner")
+    dom.assign_entity(store, page, domain, "act_owner")
+    insights.record_miss(store, "who is nuala")
+    gap = gaps.track(store, "who is nuala", "act_owner")
+    gaps.settle(store, gap, "answered", "act_owner", note="see her page",
+                entity_id=page)
+    store.conn.commit()
+
+    redact.redact_document(store, corpus["ids"]["secret"], actor_id="act_owner",
+                           note="Erasure request.")
+
+    assert store.one("SELECT 1 FROM entities WHERE entity_id = ?", (page,)) is None
+    assert store.one("SELECT 1 FROM entity_domains WHERE entity_id = ?", (page,)) is None
+    kept = store.one("SELECT entity_id, status FROM knowledge_gaps WHERE gap_id = ?", (gap,))
+    # The gap and the fact it was answered stay; the pointer to a page that no
+    # longer exists does not.
+    assert kept["status"] == "answered" and kept["entity_id"] is None

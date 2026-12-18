@@ -1,0 +1,118 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Domains{% endblock %}
+{% block content %}
+<h1>Domains</h1>
+
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+{% if note %}<p class="message-info">{{ note }}</p>{% endif %}
+
+<p class="muted">A domain is a business area. Once it has a curator, only its curators decide on its pages.</p>
+<details class="why"><summary>What does a curator change?</summary>
+<p>Anyone who can see a page can still read it and propose pages. Confirming,
+rejecting, renaming and merging are left to the domain's curators and to
+administrators. A domain with no curators is open to everyone.</p>
+</details>
+
+{% if mine %}
+<h2>Waiting for you</h2>
+<p>{% for page in mine %}
+  <a href="{{ urls.path('/-/orpheus/wiki/' + page.entity_id) }}">{{ page.canonical_name }}</a>
+  <span class="faint">{{ page.domain }}</span>{% if not loop.last %} &middot; {% endif %}
+{% endfor %}</p>
+{% endif %}
+
+{% if domains %}
+<table class="rows-and-columns">
+  <thead><tr><th>Domain</th><th>Curators</th><th>Types</th><th>Pages</th><th>Waiting</th></tr></thead>
+  <tbody>
+  {% for d in domains %}
+    <tr>
+      <td><a href="{{ urls.path('/-/orpheus/wiki') }}?domain={{ d.domain_id }}">{{ d.name }}</a>
+          {% if d.description %}<br><span class="faint">{{ d.description }}</span>{% endif %}</td>
+      <td>{% if d.curators %}{% for c in d.curators %}{{ c.display_name }}{% if not loop.last %}, {% endif %}{% endfor %}
+          {% else %}<span class="faint">none, so open to everyone</span>{% endif %}</td>
+      <td>{{ d.types|join(', ') or '—' }}</td>
+      <td>{{ d.n_pages }}</td>
+      <td>{% if d.n_awaiting %}{{ d.n_awaiting }}{% else %}<span class="faint">&mdash;</span>{% endif %}</td>
+    </tr>
+    {% if d.can_manage %}
+    <tr>
+      <td colspan="5">
+        <details class="o-manage"><summary>Manage {{ d.name }}</summary>
+          {% for c in d.curators %}
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="remove_curator">
+            <input type="hidden" name="domain_id" value="{{ d.domain_id }}">
+            <input type="hidden" name="actor_id" value="{{ c.actor_id }}">
+            {{ c.display_name }} <button type="submit">Remove</button>
+          </form>
+          {% endfor %}
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="add_curator">
+            <input type="hidden" name="domain_id" value="{{ d.domain_id }}">
+            <select name="actor_id" aria-label="Add a curator">
+              {% for person in d.addable %}
+              <option value="{{ person.actor_id }}">{{ person.display_name }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit">Add curator</button>
+          </form>
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="update">
+            <input type="hidden" name="domain_id" value="{{ d.domain_id }}">
+            <input type="text" name="name" value="{{ d.name }}" aria-label="Name">
+            <input type="text" name="description" value="{{ d.description or '' }}" placeholder="Description" aria-label="Description">
+            <button type="submit">Save</button>
+          </form>
+          {% if can_admin %}
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="assign_type">
+            <input type="hidden" name="domain_id" value="{{ d.domain_id }}">
+            <select name="type_id" aria-label="Type">
+              {% for t in types if t.domain_id != d.domain_id %}
+              <option value="{{ t.type_id }}">{{ t.type_id }}{% if t.domain_id %} (moves from another domain){% endif %}</option>
+              {% endfor %}
+            </select>
+            <button type="submit">Give this domain the type</button>
+          </form>
+          {% for type_id in d.types %}
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="remove_type">
+            <input type="hidden" name="type_id" value="{{ type_id }}">
+            {{ type_id }} <button type="submit">Take out</button>
+          </form>
+          {% endfor %}
+          <form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+            <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+            <input type="hidden" name="action" value="retire">
+            <input type="hidden" name="domain_id" value="{{ d.domain_id }}">
+            <button type="submit">Retire this domain</button>
+          </form>
+          {% endif %}
+        </details>
+      </td>
+    </tr>
+    {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No domains yet.{% if not can_admin %} An administrator creates them.{% endif %}</p>
+{% endif %}
+
+{% if can_admin %}
+<h2>New domain</h2>
+<form action="{{ urls.path('/-/orpheus/domains/act') }}" method="post" class="o-inline">
+  <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+  <input type="hidden" name="action" value="create">
+  <input type="text" name="name" placeholder="Finance" aria-label="Name" required>
+  <input type="text" name="description" placeholder="Description (optional)" aria-label="Description">
+  <button type="submit">Create</button>
+</form>
+{% endif %}
+{% endblock %}

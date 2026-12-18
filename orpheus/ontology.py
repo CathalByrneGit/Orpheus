@@ -1195,11 +1195,43 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
             "join": {"fromKeys": ["instance_id"], "toKeys": [key]},
         })
 
+    return assemble_bundle(
+        objects, links, bundle_id, bundle_version=bundle_version, name=name,
+        description=description, primary_type=primary_type,
+        document_types=document_types, document_scoped=document_scoped,
+        sectors=sectors, jurisdictions=jurisdictions, problems=problems)
+
+
+def assemble_bundle(objects: dict[str, dict], links: list[dict],
+                    bundle_id: str, bundle_version: str = "0.1.0",
+                    name: str | None = None, description: str | None = None,
+                    primary_type: str | None = None,
+                    document_types: list[str] | None = None,
+                    document_scoped: list[str] | None = None,
+                    sectors: list[str] | None = None,
+                    jurisdictions: list[str] | None = None,
+                    problems: list[str] | None = None,
+                    origin: str | None = None,
+                    unnamed: set[str] | None = None) -> dict:
+    """Turn decided types and links into a valid bundle.
+
+    The half of drafting that is not a decision: provenance columns,
+    `naive_key` beside a `name`, the interfaces those imply, a primary type,
+    validation. Shared by a survey's accepted candidates and by an imported
+    OWL ontology, so a bundle means the same thing whichever way it arrived.
+    Does not register it, for the reason `draft_bundle` gives.
+
+    `unnamed` lists types that carry a `name` column and are deliberately not
+    `Named` -- a contract is identified by its document, not by its title.
+    """
+    problems = list(problems or [])
+    unnamed = set(unnamed or ())
+
     scoped = set(document_scoped or [])
     used_interfaces = {"Reviewable"}
     for original, obj in objects.items():
         names = [p["id"] for p in obj["properties"]]
-        if "name" in names:
+        if "name" in names and obj["id"] not in unnamed:
             if "naive_key" not in names:
                 # Added, never asked about. `Named` is what the entity
                 # resolution pass looks for and `naive_key` is what it matches
@@ -1242,7 +1274,7 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
         "metadata": {
             "name": name or bundle_id,
             "description": description or
-            "Drafted from an ontology survey and reviewed by hand.",
+            origin or "Drafted from an ontology survey and reviewed by hand.",
             "createdAt": now(),
         },
         "objects": ordered,

@@ -41,7 +41,15 @@ from . import corroboration as corroboration_mod
 from . import graph as graph_mod
 from . import obligations as obligations_mod
 from . import ontology
+from . import rdf as rdf_mod
 from . import redact as redact_mod
+from . import domains as domains_mod
+from . import gaps as gaps_mod
+from . import insights as insights_mod
+from . import sources as sources_mod
+from . import authority as authority_mod
+from . import feedback as feedback_mod
+from . import find as find_mod
 from . import refs as refs_mod
 from . import registers as registers_mod
 from . import questions as questions_mod
@@ -270,8 +278,20 @@ def get_bundle(store, **_):
 
 @route("GET", "/documents")
 def list_documents(store, actor, body, **_):
-    return {"documents": auth.visible_documents(store, actor,
-                                                limit=_int(body, "limit", 100))}
+    """The documents this actor may see, optionally within one folder.
+
+    Folders are derived from where each file was found (`sources.py`) and are
+    counted over what this actor may see, so a folder's name and size never
+    reveal a document they cannot read.
+    """
+    limit = _int(body, "limit", 100)
+    folder = sources_mod.clean_path(body.get("folder"))
+    everything = auth.visible_documents(store, actor, limit=1_000_000)
+    visible_ids = {d["document_id"] for d in everything}
+    inside = sources_mod.documents_in(store, folder, visible_ids)
+    return {"documents": [d for d in everything if d["document_id"] in inside][:limit],
+            "n_documents": len(inside),
+            **sources_mod.folders(store, visible_ids, folder)}
 
 
 @route("POST", "/documents")
@@ -279,10 +299,15 @@ def create_document(store, actor, body, **_):
     path = body.get("path")
     if not path:
         raise ApiError(400, "Give a `path` to ingest.")
+    kind = body.get("source_kind", "api")
+    if kind not in sources_mod.SOURCE_KINDS or kind == "migrated":
+        raise ApiError(400, "`source_kind` is one of cli, upload, api.")
     return ingest_mod.ingest(store, path, actor_id=_actor_id(actor),
                              storage_root=body.get("storage_root", "storage"),
                              filename=body.get("filename"),
-                             visibility=body.get("visibility", "private"))
+                             visibility=body.get("visibility", "private"),
+                             original_path=body.get("original_path"),
+                             source_kind=kind)
 
 
 @route("GET", r"/documents/(?P<document_id>[^/]+)", permission="view")
@@ -299,6 +324,8 @@ def get_document(store, document_id, actor, **_):
         "FROM extraction_runs WHERE document_id = ? ORDER BY started_at DESC",
         (document_id,))
     return {**document, "review": review.review_progress(store, document_id),
+            # Everywhere this file was found, not just where it was found first.
+            "sources": sources_mod.sources_for(store, document_id),
             "runs": [dict(r) for r in runs],
             "original": _original_summary(store, document_id),
             # What this actor may do, resolved once here rather than guessed
@@ -560,12 +587,24 @@ def get_entities(store, actor, body, **_):
     # A restricted reader's page is filtered *after* the query, so the limit has
     # to be applied after as well: cutting first would hand back fewer than
     # asked for, and a short page reads as a small corpus.
+    wanted = body.get("domain_id") or None
+    # Filtering by domain happens after the query too, so it follows the same
+    # rule: cut last.
     rows = entities_mod.list_entities(
         store, type_id=body.get("type_id"), status=body.get("status"),
-        query=body.get("q"), limit=limit if viewer.unrestricted else 10_000)
+        query=body.get("q"),
+        limit=limit if viewer.unrestricted and not wanted else 10_000)
     if not viewer.unrestricted:
-        rows = [r for r in rows if viewer.sees_entity(r["entity_id"])][:limit]
-    return {"entities": rows}
+        rows = [r for r in rows if viewer.sees_entity(r["entity_id"])]
+    placed = domains_mod.domains_for(store)
+    names = {d["domain_id"]: d["name"] for d in domains_mod.list_domains(store)}
+    for row in rows:
+        row["domain_id"] = placed.get(row["entity_id"])
+        row["domain"] = names.get(row["domain_id"])
+    if wanted:
+        wanted = None if wanted == "none" else wanted
+        rows = [r for r in rows if r["domain_id"] == wanted]
+    return {"entities": rows[:limit]}
 
 
 @route("POST", "/entities")
@@ -576,6 +615,84 @@ def post_entity(store, actor, body, **_):
         store, body["type_id"], body["canonical_name"],
         actor_id=_actor_id(actor), description=body.get("description"))
     return {"entity_id": entity_id}
+
+
+@route("POST", "/pages/propose")
+def post_page_propose(store, actor, body, **_):
+    """A page somebody -- usually an agent -- thinks should exist.
+
+    `POST /entities` is a person naming a page, so it is confirmed. This is not
+    that (and is not `POST /entities/propose`, which proposes pages from extracted
+    mentions): the page is created *unconfirmed*, from a model, and goes to the people
+    who decide on pages of its type (`domains.awaiting`). It never confirms
+    anything and nothing about it reads as a person's say-so.
+
+    If a page of that name and type already exists and this reader can see it,
+    that page is returned instead of a duplicate, with its state, so the caller
+    can say "it is already there, and unconfirmed" rather than propose again.
+    """
+    if not body.get("type_id") or not body.get("canonical_name"):
+        raise ApiError(400, "Give `type_id` and `canonical_name`.")
+    type_id, name = body["type_id"], " ".join(str(body["canonical_name"]).split())
+    viewer = _reader(store, actor)
+    key = entities_mod._key(store, type_id, name)
+    for row in store.query(
+            "SELECT entity_id, canonical_name, status FROM entities "
+            "WHERE type_id = ? AND naive_key = ? AND merged_into IS NULL",
+            (type_id, key)):
+        if viewer.sees_entity(row["entity_id"]):
+            return {"entity_id": row["entity_id"], "created": False,
+                    "status": row["status"],
+                    "canonical_name": row["canonical_name"]}
+    entity_id = entities_mod.create_entity(
+        store, type_id, name, actor_id=_actor_id(actor),
+        description=body.get("description"), source="ai_cloud")
+    return {"entity_id": entity_id, "created": True, "status": "unconfirmed",
+            "canonical_name": name}
+
+
+@route("POST", "/feedback")
+def post_feedback(store, actor, body, **_):
+    """Tell the people who decide on a page that it is wrong, stale, missing
+    something or unclear. Anyone who can see the page may."""
+    if not body.get("entity_id"):
+        raise ApiError(400, "Give `entity_id`.")
+    _see_entity(store, actor, body["entity_id"])
+    item = feedback_mod.submit(store, body["entity_id"], body.get("kind") or "",
+                               body.get("comment") or "", _actor_id(actor))
+    # The submitter is not shown the queue; they are told it was received.
+    return {"feedback_id": item["feedback_id"], "status": item["status"]}
+
+
+@route("GET", "/feedback")
+def get_feedback(store, actor, body, **_):
+    """Feedback on pages this actor curates (all of it, for an administrator)."""
+    status = body.get("status") or "open"
+    return {"feedback": [f for f in feedback_mod.list_feedback(store, status)
+                         if auth.can_work_feedback(store, actor, f["entity_id"])],
+            "status": status}
+
+
+def _feedback_for(store, actor, feedback_id: str) -> dict:
+    """An item this actor may act on; anything else is "not found", so the
+    answer cannot be used to find out what has been reported."""
+    item = feedback_mod.get_feedback(store, feedback_id)
+    if not auth.can_work_feedback(store, actor, item["entity_id"]):
+        raise NotFound(f"No feedback {feedback_id!r}.")
+    return item
+
+
+@route("POST", r"/feedback/(?P<feedback_id>[^/]+)/settle")
+def post_feedback_settle(store, feedback_id, actor, body, **_):
+    _feedback_for(store, actor, feedback_id)
+    return feedback_mod.settle(store, feedback_id, body.get("status") or "",
+                               _actor_id(actor), note=body.get("note"))
+
+
+@route("POST", r"/feedback/(?P<feedback_id>[^/]+)/reopen")
+def post_feedback_reopen(store, feedback_id, actor, body, **_):
+    _feedback_for(store, actor, feedback_id)
+    return feedback_mod.reopen(store, feedback_id, _actor_id(actor))
 
 
 @route("GET", "/entities/duplicates")
@@ -604,16 +721,30 @@ def get_entity_page(store, entity_id, actor, body, **_):
     A page that rests on a document the reader may not see is not there at all:
     the same 404 as one that does not exist.
     """
-    return entities_mod.entity_page(
+    page = entities_mod.entity_page(
         store, entity_id,
         include_unconfirmed=body.get("include_unconfirmed", "1") not in
         ("0", "false", "False", False),
         viewer=_reader(store, actor))
+    landed = page["entity"]["entity_id"]
+    domain = domains_mod.domain_of(store, landed)
+    # What the page needs to draw only what this person may do. The decision is
+    # still made again by every route that acts.
+    page["curation"] = {
+        "domain": domain,
+        "curators": domains_mod.curators_of(store, domain["domain_id"]) if domain else [],
+        "stewarded": bool(domain) and domains_mod.is_stewarded(store, domain["domain_id"]),
+        "can_curate": auth.can_curate(store, actor, landed),
+    }
+    # How far to rely on it, with the reasons. Not a confirmation.
+    page["authority"] = authority_mod.authority_of(store, [landed])[landed]
+    return page
 
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/rename")
 def post_entity_rename(store, entity_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     if not body.get("canonical_name"):
         raise ApiError(400, "Give `canonical_name`.")
     entities_mod.rename_entity(store, entity_id, body["canonical_name"],
@@ -624,6 +755,7 @@ def post_entity_rename(store, entity_id, actor, body, **_):
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/describe")
 def post_entity_describe(store, entity_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     entities_mod.describe_entity(store, entity_id, body.get("description") or "",
                                  _actor_id(actor), note=body.get("note"))
     return {"entity_id": entity_id}
@@ -632,6 +764,7 @@ def post_entity_describe(store, entity_id, actor, body, **_):
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/confirm")
 def post_entity_confirm(store, entity_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     entities_mod.confirm_entity(store, entity_id, _actor_id(actor),
                                 note=body.get("note"))
     return {"entity_id": entity_id, "status": "confirmed"}
@@ -640,6 +773,7 @@ def post_entity_confirm(store, entity_id, actor, body, **_):
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/reject")
 def post_entity_reject(store, entity_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     entities_mod.reject_entity(store, entity_id, _actor_id(actor),
                                note=body.get("note"))
     return {"entity_id": entity_id, "status": "rejected"}
@@ -651,6 +785,10 @@ def post_entity_merge(store, entity_id, actor, body, **_):
         raise ApiError(400, "Give `merge_id`: the entity being merged away.")
     _see_entity(store, actor, entity_id)
     _see_entity(store, actor, body["merge_id"])
+    # Both pages: folding a page into a stewarded one, or one out of it, is
+    # deciding on both.
+    auth.require_curator(store, actor, entity_id)
+    auth.require_curator(store, actor, body["merge_id"])
     return entities_mod.merge_entities(store, entity_id, body["merge_id"],
                                        _actor_id(actor), note=body.get("note"))
 
@@ -660,6 +798,7 @@ def post_entity_link(store, entity_id, actor, body, **_):
     if not body.get("instance_id"):
         raise ApiError(400, "Give `instance_id`.")
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     auth.require(store, actor,
                  review.locate_instance(store, body["instance_id"])["document_id"],
                  "edit")
@@ -671,6 +810,7 @@ def post_entity_link(store, entity_id, actor, body, **_):
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/mentions/(?P<instance_id>[^/]+)/confirm")
 def post_link_confirm(store, entity_id, instance_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     return entities_mod.confirm_link(store, entity_id, instance_id,
                                      _actor_id(actor), note=body.get("note"))
 
@@ -678,8 +818,133 @@ def post_link_confirm(store, entity_id, instance_id, actor, body, **_):
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/mentions/(?P<instance_id>[^/]+)/unlink")
 def post_link_unlink(store, entity_id, instance_id, actor, body, **_):
     _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
     return entities_mod.unlink_mention(store, entity_id, instance_id,
                                        _actor_id(actor), note=body.get("note"))
+
+
+# ---------------------------------------------------------------------------
+# Domains: who decides on which pages
+# ---------------------------------------------------------------------------
+
+@route("GET", "/domains")
+def get_domains(store, actor, body, **_):
+    """Every domain, who curates it, and how much of it is waiting.
+
+    Open to any signed-in person: who is responsible for a page is the thing a
+    reader needs to know to ask the right one.
+    """
+    listed = domains_mod.list_domains(store)
+    # Who can be added is only offered to somebody who may add them, so this
+    # is not a way to list everyone's name.
+    manager = actor.get("is_admin") or any(
+        c["actor_id"] == _actor_id(actor) for d in listed for c in d["curators"])
+    for d in listed:
+        d["can_manage"] = auth.can_manage_domain(store, actor, d["domain_id"])
+    return {"domains": listed,
+            "can_admin": bool(actor.get("is_admin")),
+            "types": domains_mod.all_types(store),
+            "people": domains_mod.people(store) if manager else [],
+            "mine": domains_mod.awaiting(store, _actor_id(actor))}
+
+
+@route("POST", "/domains")
+def post_domain(store, actor, body, **_):
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Creating a domain is an administrator decision.")
+    if not body.get("name"):
+        raise ApiError(400, "Give `name`.")
+    return {"domain_id": domains_mod.create_domain(
+        store, body["name"], _actor_id(actor), description=body.get("description"))}
+
+
+@route("POST", r"/domains/(?P<domain_id>[^/]+)/update")
+def post_domain_update(store, domain_id, actor, body, **_):
+    domains_mod.get_domain(store, domain_id)
+    if not auth.can_manage_domain(store, actor, domain_id):
+        raise PermissionDenied("Only an administrator or a curator of this "
+                               "domain may change it.")
+    return domains_mod.update_domain(
+        store, domain_id, _actor_id(actor), name=body.get("name"),
+        description=body.get("description"))
+
+
+@route("POST", r"/domains/(?P<domain_id>[^/]+)/retire")
+def post_domain_retire(store, domain_id, actor, body, **_):
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Retiring a domain is an administrator decision.")
+    return domains_mod.retire_domain(store, domain_id, _actor_id(actor),
+                                     note=body.get("note"))
+
+
+@route("POST", r"/domains/(?P<domain_id>[^/]+)/types")
+def post_domain_type(store, domain_id, actor, body, **_):
+    """Make this the default home of a type's pages.
+
+    Administrator only: it moves every page of the type, and so moves who
+    decides on all of them.
+    """
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Assigning a type to a domain changes who decides "
+                               "on every page of it, so it is an administrator "
+                               "decision.")
+    if not body.get("type_id"):
+        raise ApiError(400, "Give `type_id`.")
+    return domains_mod.assign_type(store, domain_id, body["type_id"],
+                                   _actor_id(actor))
+
+
+@route("POST", r"/domains/types/(?P<type_id>[^/]+)/remove")
+def post_domain_type_remove(store, type_id, actor, body, **_):
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Taking a type out of a domain is an "
+                               "administrator decision.")
+    return {"removed": domains_mod.unassign_type(store, type_id, _actor_id(actor))}
+
+
+@route("POST", r"/domains/(?P<domain_id>[^/]+)/curators")
+def post_domain_curator(store, domain_id, actor, body, **_):
+    """Hand the work to somebody. Administrators and current curators may."""
+    domains_mod.get_domain(store, domain_id)
+    if not auth.can_manage_domain(store, actor, domain_id):
+        raise PermissionDenied("Only an administrator or a curator of this "
+                               "domain may add a curator.")
+    if not body.get("actor_id"):
+        raise ApiError(400, "Give `actor_id`.")
+    return {"curators": domains_mod.add_curator(
+        store, domain_id, body["actor_id"], _actor_id(actor))}
+
+
+@route("POST", r"/domains/(?P<domain_id>[^/]+)/curators/(?P<curator_id>[^/]+)/remove")
+def post_domain_curator_remove(store, domain_id, curator_id, actor, body, **_):
+    domains_mod.get_domain(store, domain_id)
+    if not auth.can_manage_domain(store, actor, domain_id):
+        raise PermissionDenied("Only an administrator or a curator of this "
+                               "domain may remove a curator.")
+    return {"curators": domains_mod.remove_curator(
+        store, domain_id, curator_id, _actor_id(actor),
+        # Taking the last one out opens the domain to everybody.
+        allow_last=bool(actor.get("is_admin")))}
+
+
+@route("POST", r"/entities/(?P<entity_id>[^/]+)/domain")
+def post_entity_domain(store, entity_id, actor, body, **_):
+    """Move one page to another domain, or with an empty `domain_id` back to its
+    type's.
+
+    Moving a page changes who decides on it, so the mover must be able to
+    decide on it where it is, and on it where it is going.
+    """
+    _see_entity(store, actor, entity_id)
+    landed = entities_mod.get_entity(store, entity_id)["entity_id"]
+    auth.require_curator(store, actor, landed)
+    target = body.get("domain_id") or None
+    if target and domains_mod.is_stewarded(store, target) \
+            and not auth.can_manage_domain(store, actor, target):
+        raise PermissionDenied(
+            "That domain has curators, and you are not one of them, so you "
+            "cannot place a page in it.")
+    return domains_mod.assign_entity(store, landed, target, _actor_id(actor))
 
 
 @route("POST", "/entities/propose")
@@ -1211,6 +1476,44 @@ def post_ontology_reopen(store, candidate_id, actor, body, **_):
                                      note=body.get("note"))
 
 
+@route("GET", "/ontology/export")
+def get_ontology_export(store, actor, body, **_):
+    """The active ontology as OWL in Turtle, optionally with reviewed facts.
+
+    Facts are filtered to what this actor may read, as every other view of them
+    is, so an export cannot be the way round a document's visibility.
+    """
+    bundle = bundle_mod.active(store)
+    if bundle is None:
+        raise NotFound("No ontology is registered in this store.")
+    facts = body.get("facts") in ("1", "true", "True", True)
+    content = rdf_mod.export_turtle(
+        bundle, base=body.get("base") or None, store=store, facts=facts,
+        viewer=_reader(store, actor) if facts else None)
+    return {"format": "turtle", "media_type": "text/turtle",
+            "filename": f"{bundle['bundleId']}.ttl", "content": content}
+
+
+@route("POST", "/ontology/import")
+def post_ontology_import(store, actor, body, **_):
+    """Map an OWL/RDFS file to a draft bundle, and return it.
+
+    Like drafting, it registers nothing: it is a reading of a file, and the
+    answer carries `warnings` for whatever a bundle cannot hold. Needs rdflib.
+    """
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Importing an ontology is an administrator decision.")
+    if not body.get("content"):
+        raise ApiError(400, "Give the file's text as `content`.")
+    return rdf_mod.import_ontology(
+        body["content"], fmt=body.get("format") or None,
+        bundle_id=body.get("bundle_id") or "imported-core",
+        bundle_version=body.get("bundle_version") or "0.1.0",
+        name=body.get("name"), primary_type=body.get("primary_type") or None,
+        named=body.get("named") or None,
+        document_types=body.get("document_types") or None)
+
+
 @route("POST", "/ontology/draft")
 def post_ontology_draft(store, actor, body, **_):
     """Assemble a bundle from what was accepted, and return it.
@@ -1282,6 +1585,23 @@ def get_graph_map(store, actor, body, **_):
         "caveat": ("The graph is a projection of the wiki, so its completeness "
                    "is the wiki's. Read `coverage` before reading the shape."),
     }
+
+
+@route("GET", "/graph/find")
+def get_graph_find(store, actor, body, **_):
+    """Pages by name, ranked, for the box that picks a page.
+
+    Open to any reader and filtered to what they may see, so it cannot list
+    pages the map would refuse them.
+    """
+    # `rank=authority` puts the best-evidenced page first within each match
+    # band, and says why on every hit. Plain `find` orders by the match alone.
+    finder = (authority_mod.ranked_pages if body.get("rank") == "authority"
+              else find_mod.find_pages)
+    return finder(
+        store, body.get("q") or "", viewer=_reader(store, actor),
+        limit=max(1, min(_int(body, "limit", 10), 50)),
+        type_id=body.get("type_id") or None)
 
 
 @route("GET", "/graph/edges")
@@ -1640,6 +1960,125 @@ def get_search(store, actor, body, **_):
     out = {"q": query, "pages": [], "documents": [], "text": []}
     if not query:
         return out
+    return _search_everywhere(store, actor, query, out)
+
+
+@route("POST", "/search/miss")
+def post_search_miss(store, actor, body, **_):
+    """Note that a search found nothing.
+
+    A separate write because a search is a read, and Datasette serves reads on a
+    connection that cannot write. The search is run again for this actor and
+    only an empty result is recorded, so the log cannot be filled with queries
+    that did find something, or with ones this actor could not have run.
+    """
+    query = " ".join((body.get("q") or "").split())
+    if not query:
+        return {"recorded": False}
+    found = _search_everywhere(store, actor, query,
+                               {"q": query, "pages": [], "documents": [], "text": []})
+    if found["pages"] or found["documents"] or found["text"]:
+        return {"recorded": False}
+    return {"recorded": insights_mod.record_miss(store, query)}
+
+
+@route("GET", "/insights")
+def get_insights(store, actor, **_):
+    """How healthy the wiki is, as this actor may see it.
+
+    What people searched for and did not find is included for administrators
+    only: it is what people typed.
+    """
+    visible = {d["document_id"] for d in
+               auth.visible_documents(store, actor, limit=1_000_000)}
+    out = insights_mod.health(store, _reader(store, actor), visible,
+                              include_misses=bool(actor.get("is_admin")))
+    # Open gaps this actor may act on, so the number matches the page it links to.
+    mine = [g for g in gaps_mod.list_gaps(store, "open")
+            if auth.can_work_gap(store, actor, g)]
+    out["open_feedback"] = sum(
+        1 for f in feedback_mod.list_feedback(store, "open")
+        if auth.can_work_feedback(store, actor, f["entity_id"]))
+    out["open_gaps"] = len(mine)
+    per: dict = {}
+    for g in mine:
+        per[g["domain_id"]] = per.get(g["domain_id"], 0) + 1
+    for row in out["domains"]:
+        row["n_gaps"] = per.get(row["domain_id"], 0)
+    out["unrouted_gaps"] = per.get(None, 0)
+    return out
+
+
+def _gap_for(store, actor, gap_id: str) -> dict:
+    """A gap this actor may act on, or the refusal.
+
+    A gap they may not act on is reported as not found rather than forbidden:
+    its text is what somebody typed, and "forbidden" would confirm it exists.
+    """
+    gap = gaps_mod.get_gap(store, gap_id)
+    if not auth.can_work_gap(store, actor, gap):
+        raise NotFound(f"No gap {gap_id!r}.")
+    return gap
+
+
+@route("GET", "/gaps")
+def get_gaps(store, actor, body, **_):
+    """Questions the wiki could not answer, in the domains this actor curates
+    (all of them, for an administrator). Open ones say what a search would find
+    now, so a curator can see that a gap has been closed by somebody's work."""
+    status = body.get("status") or "open"
+    viewer = _reader(store, actor)
+    rows = [g for g in gaps_mod.list_gaps(store, status)
+            if auth.can_work_gap(store, actor, g)]
+    for gap in rows:
+        gap["now_finds"] = ([
+            {"entity_id": h["entity_id"], "canonical_name": h["canonical_name"]}
+            for h in find_mod.find_pages(store, gap["query"], viewer=viewer,
+                                         limit=3)["hits"]]
+            if gap["status"] == "open" else [])
+    return {"gaps": rows, "status": status,
+            "can_track": bool(actor.get("is_admin")),
+            "domains": [{"domain_id": d["domain_id"], "name": d["name"]}
+                        for d in domains_mod.list_domains(store)]}
+
+
+@route("POST", "/gaps")
+def post_gap(store, actor, body, **_):
+    """Track a search that found nothing. Administrators, who are the ones who
+    see that log."""
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Tracking a gap is an administrator decision.")
+    if not body.get("query_key"):
+        raise ApiError(400, "Give `query_key`.")
+    return gaps_mod.get_gap(store, gaps_mod.track(
+        store, body["query_key"], _actor_id(actor)))
+
+
+@route("POST", r"/gaps/(?P<gap_id>[^/]+)/route")
+def post_gap_route(store, gap_id, actor, body, **_):
+    _gap_for(store, actor, gap_id)
+    return gaps_mod.route(store, gap_id, body.get("domain_id") or None,
+                          _actor_id(actor))
+
+
+@route("POST", r"/gaps/(?P<gap_id>[^/]+)/settle")
+def post_gap_settle(store, gap_id, actor, body, **_):
+    _gap_for(store, actor, gap_id)
+    entity_id = body.get("entity_id") or None
+    if entity_id and not _reader(store, actor).sees_entity(entity_id):
+        # Not "no such page" in one case and "forbidden" in the other.
+        raise NotFound(f"No page {entity_id!r}.")
+    return gaps_mod.settle(store, gap_id, body.get("status") or "", _actor_id(actor),
+                           note=body.get("note"), entity_id=entity_id)
+
+
+@route("POST", r"/gaps/(?P<gap_id>[^/]+)/reopen")
+def post_gap_reopen(store, gap_id, actor, body, **_):
+    _gap_for(store, actor, gap_id)
+    return gaps_mod.reopen(store, gap_id, _actor_id(actor), note=body.get("note"))
+
+
+def _search_everywhere(store, actor, query, out):
     for hit in refs_mod.search(store, query, actor, limit=10):
         kind = "pages" if hit["href"].startswith("/-/orpheus/wiki/") else "documents"
         out[kind].append({k: hit[k] for k in ("label", "detail", "href")})

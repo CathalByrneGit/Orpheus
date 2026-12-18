@@ -36,6 +36,17 @@
   {% endif %}
 </div>
 
+{% if document.sources and not document.redacted_at %}
+<details class="why o-found"><summary>Found at {{ document.sources|length }} {{ "location" if document.sources|length == 1 else "locations" }}</summary>
+<ul>
+  {% for s in document.sources %}
+  <li>{{ s.original_path }}
+    <span class="faint">{{ s.seen_at[:10] }}{% if s.actor %}, {{ s.actor }}{% endif %}{% if s.source_kind == 'migrated' %}, folder not kept{% endif %}</span></li>
+  {% endfor %}
+</ul>
+</details>
+{% endif %}
+
 {% for run in document.runs or [] %}
   {% if run.status == "partial" %}
   <p class="message-warning">

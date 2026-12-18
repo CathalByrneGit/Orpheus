@@ -115,13 +115,64 @@ reproducible, but it is one defensible partition among several
 through a relation nobody has checked is not the same finding as one vouched for
 end to end, and this says which.</p>
 </details>
-<form method="get" style="margin-bottom:1em">
-  <label>from <input type="text" name="from" value="{{ path_from or '' }}"
-         placeholder="ent_…" style="width:16em"></label>
-  <label>to <input type="text" name="to" value="{{ path_to or '' }}"
-         placeholder="ent_…" style="width:16em"></label>
+<form method="get" class="o-pick" data-find="{{ urls.path('/-/orpheus/find') }}">
+  {% for field, label, id, name in (("from", "from", path_from, path_from_name), ("to", "to", path_to, path_to_name)) %}
+  <label>{{ label }}
+    <input type="text" list="pick-{{ field }}" value="{{ name or id or '' }}"
+           placeholder="Start typing a name" autocomplete="off" data-for="{{ field }}">
+    <datalist id="pick-{{ field }}"></datalist>
+    <input type="hidden" name="{{ field }}" value="{{ id or '' }}">
+  </label>
+  {% endfor %}
   <button type="submit">Trace</button>
 </form>
+<script>
+(function () {
+  var form = document.querySelector('form.o-pick');
+  if (!form) return;
+  var timer, latest = 0;
+  form.querySelectorAll('input[data-for]').forEach(function (input) {
+    var list = document.getElementById('pick-' + input.dataset.for);
+    var hidden = form.querySelector('input[name="' + input.dataset.for + '"]');
+    var byLabel = {};
+    input.addEventListener('input', function () {
+      var typed = input.value;
+      // A label picked from the list is a page; anything else is not yet one.
+      hidden.value = byLabel[typed] || '';
+      clearTimeout(timer);
+      if (!typed.trim()) return;
+      timer = setTimeout(function () {
+        var mine = ++latest;
+        fetch(form.dataset.find + '?limit=8&q=' + encodeURIComponent(typed))
+          .then(function (r) { return r.ok ? r.json() : { hits: [] }; })
+          .then(function (found) {
+            if (mine !== latest) return;
+            byLabel = {};
+            list.innerHTML = '';
+            found.hits.forEach(function (hit) {
+              // Two pages can share a name; the type tells them apart.
+              var label = hit.canonical_name;
+              if (byLabel[label]) label += ' (' + hit.type_id + ')';
+              byLabel[label] = hit.entity_id;
+              var option = document.createElement('option');
+              option.value = label;
+              option.textContent = hit.type_id + (hit.matched ? ', also written "' + hit.matched + '"' : '');
+              list.appendChild(option);
+            });
+            hidden.value = byLabel[input.value] || '';
+          });
+      }, 150);
+    });
+  });
+  form.addEventListener('submit', function (event) {
+    if (!form.from.value || !form.to.value) {
+      event.preventDefault();
+      var missing = form.from.value ? 'to' : 'from';
+      form.querySelector('input[data-for="' + missing + '"]').focus();
+    }
+  });
+})();
+</script>
 
 {% if paths %}
 <p class="muted">{{ paths.note }}</p>

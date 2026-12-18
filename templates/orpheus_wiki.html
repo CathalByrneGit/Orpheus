@@ -94,6 +94,13 @@ mention has a home. These are candidates only.</p>
 <h2>Pages</h2>
 <form method="get" style="margin-bottom:1em">
   <input type="search" name="q" value="{{ query }}" placeholder="name contains&hellip;" style="width:20em">
+  {% if domains %}
+  <select name="domain" aria-label="Domain" onchange="this.form.submit()">
+    <option value="">all domains</option>
+    {% for d in domains %}<option value="{{ d.domain_id }}" {% if d.domain_id == domain_id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+    <option value="none" {% if domain_id == 'none' %}selected{% endif %}>no domain</option>
+  </select>
+  {% endif %}
   <button type="submit">Search</button>
   {% if table_url %}<a href="{{ table_url }}" style="margin-left:1em">Browse all in Datasette &rarr;</a>{% endif %}
   <span class="muted">&nbsp;faceted, sortable, exportable</span>
@@ -101,12 +108,13 @@ mention has a home. These are candidates only.</p>
 
 {% if entities %}
 <table class="rows-and-columns">
-  <thead><tr><th>Page</th><th>Type</th><th>Status</th><th>Documents</th><th>Confirmed</th><th>Conflicts</th></tr></thead>
+  <thead><tr><th>Page</th><th>Type</th>{% if domains %}<th>Domain</th>{% endif %}<th>Status</th><th>Documents</th><th>Confirmed</th><th>Conflicts</th></tr></thead>
   <tbody>
   {% for e in entities %}
     <tr>
       <td><a href="{{ urls.path('/-/orpheus/wiki/' + e.entity_id) }}">{{ e.canonical_name }}</a></td>
       <td>{{ e.type_id }}</td>
+      {% if domains %}<td>{{ e.domain or '—' }}</td>{% endif %}
       <td>{{ e.status }}</td>
       <td>{{ e.n_documents }}</td>
       <td>{{ e.n_confirmed or 0 }} / {{ e.n_mentions }}</td>

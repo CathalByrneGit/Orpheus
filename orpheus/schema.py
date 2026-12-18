@@ -941,6 +941,208 @@ MIGRATIONS: list[dict] = [
         ],
         "run": lambda store: _seal_history(store),
     },
+    {
+        "version": 17,
+        "name": "domains",
+        # Who is authoritative for what.
+        #
+        # Until now anybody who could *see* a page could confirm, reject, merge
+        # or rename it, because the only permission in the store was about
+        # documents. That is right for one team and wrong for an organisation:
+        # Finance's definition of a supplier is not something Marketing should
+        # be able to confirm away.
+        #
+        # A domain is a business area. Types are assigned to one as the default
+        # home of their pages, and a single page can be moved. A domain with
+        # curators is *stewarded*: only they and administrators decide on its
+        # pages. A domain with none behaves as everything did before, so adding
+        # this changes nothing for a store that does not use it.
+        #
+        # Association rows are deleted rather than flagged, and every removal is
+        # written to `edit_history` with what was removed, the way a share is.
+        # A domain itself is retired, never deleted: its name appears in that
+        # history.
+        "statements": [
+            """
+            CREATE TABLE IF NOT EXISTS domains (
+                domain_id   TEXT PRIMARY KEY,
+                name        TEXT NOT NULL,
+                description TEXT,
+                created_by  TEXT REFERENCES actors(actor_id),
+                created_at  TEXT NOT NULL,
+                retired_at  TEXT
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_domains_name "
+            "ON domains (name COLLATE NOCASE) WHERE retired_at IS NULL",
+            """
+            CREATE TABLE IF NOT EXISTS domain_types (
+                type_id     TEXT PRIMARY KEY,
+                domain_id   TEXT NOT NULL REFERENCES domains(domain_id),
+                assigned_by TEXT REFERENCES actors(actor_id),
+                assigned_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS entity_domains (
+                entity_id   TEXT PRIMARY KEY REFERENCES entities(entity_id),
+                domain_id   TEXT NOT NULL REFERENCES domains(domain_id),
+                assigned_by TEXT REFERENCES actors(actor_id),
+                assigned_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS domain_curators (
+                domain_id  TEXT NOT NULL REFERENCES domains(domain_id),
+                actor_id   TEXT NOT NULL REFERENCES actors(actor_id),
+                granted_by TEXT REFERENCES actors(actor_id),
+                granted_at TEXT NOT NULL,
+                PRIMARY KEY (domain_id, actor_id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_entity_domains_domain "
+            "ON entity_domains (domain_id)",
+        ],
+    },
+    {
+        "version": 18,
+        "name": "document_sources",
+        # Where each copy of a document was found.
+        #
+        # `documents` is unique on `file_hash`, which is right for the bytes and
+        # lossy for everything else. A second copy of a contract used to return
+        # "duplicate" and leave no trace, and a directory ingest kept only the
+        # basename, so two `agreement.pdf` from different folders were
+        # indistinguishable. Content is one thing; *where it was found* is
+        # another, and there can be many of them.
+        #
+        # `original_path` is relative to the ingest root and starts with the
+        # root's own folder name ("contracts/Legal/a.pdf"). Never absolute: an
+        # absolute path is a username and a directory layout. It is a label,
+        # not a location -- nothing opens it.
+        #
+        # Redaction deletes these rows. A path is often a name.
+        #
+        # Existing documents get one source each, marked `migrated`, because a
+        # document with no "found at" would read as though it had come from
+        # nowhere. The folder those files were in was not kept and cannot be
+        # recovered, and the row says so.
+        "statements": [
+            """
+            CREATE TABLE IF NOT EXISTS ingests (
+                ingest_id   TEXT PRIMARY KEY,
+                source_kind TEXT NOT NULL,
+                source_desc TEXT,
+                started_at  TEXT NOT NULL,
+                actor_id    TEXT REFERENCES actors(actor_id)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS document_sources (
+                source_id      TEXT PRIMARY KEY,
+                document_id    TEXT NOT NULL REFERENCES documents(document_id),
+                ingest_id      TEXT NOT NULL REFERENCES ingests(ingest_id),
+                original_path  TEXT NOT NULL,
+                original_mtime TEXT,
+                seen_at        TEXT NOT NULL
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_document_sources_once "
+            "ON document_sources (document_id, ingest_id, original_path)",
+            "CREATE INDEX IF NOT EXISTS idx_document_sources_path "
+            "ON document_sources (original_path)",
+        ],
+        "run": lambda store: _backfill_sources(store),
+    },
+    {
+        "version": 19,
+        "name": "search_misses",
+        # Searches that found nothing, counted by what was asked.
+        #
+        # One row per distinct query, so a question asked forty times is one
+        # line with `n = 40` rather than forty. The text a person typed is kept
+        # because it is the only thing that says what they were looking for, and
+        # that makes it sensitive: administrators read it, nobody else does, and
+        # no actor is recorded against it. It is telemetry rather than a fact,
+        # so it is not in `edit_history`.
+        "statements": [
+            """
+            CREATE TABLE IF NOT EXISTS search_misses (
+                query_key  TEXT PRIMARY KEY,
+                query      TEXT NOT NULL,
+                n          INTEGER NOT NULL DEFAULT 1,
+                first_seen TEXT NOT NULL,
+                last_seen  TEXT NOT NULL
+            )
+            """,
+        ],
+    },
+    {
+        "version": 20,
+        "name": "knowledge_gaps",
+        # A question the wiki could not answer, that someone decided is worth
+        # answering.
+        #
+        # `search_misses` is telemetry; this is a task. One gap per query, so a
+        # question that keeps being asked is one line, and its count is read
+        # from the misses rather than copied here. Nothing is deleted: a gap is
+        # answered or dismissed, with who and why, and can be reopened.
+        #
+        # `domain_id` is NULL until someone routes it, and an unrouted gap is
+        # seen by administrators only. The query is what a person typed, so it
+        # is never copied into `edit_history`.
+        "statements": [
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_gaps (
+                gap_id          TEXT PRIMARY KEY,
+                query_key       TEXT NOT NULL UNIQUE,
+                query           TEXT NOT NULL,
+                domain_id       TEXT REFERENCES domains(domain_id),
+                status          TEXT NOT NULL DEFAULT 'open'
+                                CHECK (status IN ('open', 'answered', 'dismissed')),
+                created_by      TEXT REFERENCES actors(actor_id),
+                created_at      TEXT NOT NULL,
+                resolved_by     TEXT REFERENCES actors(actor_id),
+                resolved_at     TEXT,
+                resolution_note TEXT,
+                entity_id       TEXT REFERENCES entities(entity_id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_gaps_domain "
+            "ON knowledge_gaps (domain_id, status)",
+        ],
+    },
+    {
+        "version": 21,
+        "name": "page_feedback",
+        # Somebody -- usually an agent -- says a page is wrong, out of date,
+        # missing something or unclear. It goes to the people who decide on that
+        # page; it changes nothing on the page itself.
+        #
+        # Deleted with its page by redaction (the comment is about a page that no
+        # longer exists), and otherwise never deleted: settled feedback stays,
+        # with who and why. The comment is kept out of `edit_history`.
+        "statements": [
+            """
+            CREATE TABLE IF NOT EXISTS page_feedback (
+                feedback_id     TEXT PRIMARY KEY,
+                entity_id       TEXT NOT NULL REFERENCES entities(entity_id),
+                kind            TEXT NOT NULL
+                                CHECK (kind IN ('wrong', 'outdated', 'missing', 'unclear')),
+                comment         TEXT NOT NULL,
+                status          TEXT NOT NULL DEFAULT 'open'
+                                CHECK (status IN ('open', 'addressed', 'dismissed')),
+                created_by      TEXT REFERENCES actors(actor_id),
+                created_at      TEXT NOT NULL,
+                resolved_by     TEXT REFERENCES actors(actor_id),
+                resolved_at     TEXT,
+                resolution_note TEXT
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_page_feedback_entity "
+            "ON page_feedback (entity_id, status)",
+        ],
+    },
 ]
 
 
@@ -1111,4 +1313,29 @@ def _seal_history(store) -> int:
         "SELECT * FROM edit_history ORDER BY seq DESC LIMIT 1")
     store.execute("UPDATE edit_history SET row_hash = ? WHERE seq = ?",
                   (chain_digest(prev_hash, sealed), sealed["seq"]))
+    return len(rows)
+
+
+def _backfill_sources(store) -> int:
+    """One `migrated` source per existing document, from its filename."""
+    from .utils import new_id, now
+
+    rows = store.query(
+        "SELECT document_id, filename, date_added FROM documents "
+        "WHERE redacted_at IS NULL")
+    if not rows:
+        return 0
+    ingest_id = new_id("ing")
+    store.execute(
+        "INSERT INTO ingests (ingest_id, source_kind, source_desc, started_at) "
+        "VALUES (?,?,?,?)",
+        (ingest_id, "migrated",
+         "Recorded from the filename when this store was upgraded. The folder "
+         "each file was in was not kept and cannot be recovered.", now()))
+    for row in rows:
+        store.execute(
+            "INSERT INTO document_sources (source_id, document_id, ingest_id, "
+            "original_path, seen_at) VALUES (?,?,?,?,?)",
+            (new_id("src"), row["document_id"], ingest_id, row["filename"],
+             row["date_added"]))
     return len(rows)

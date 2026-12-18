@@ -23,6 +23,9 @@ if (host && raw) {
       centre: host.dataset.centre || null,
       wikiPath: host.dataset.wikiPath ?? "/-/orpheus/wiki/",
       mapPath: host.dataset.mapPath ?? "/-/orpheus/map",
+      findPath: host.dataset.findPath ?? "/-/orpheus/find",
+      // `?renderer=sigma|svg` forces one; anything else is chosen by size.
+      renderer: new URLSearchParams(window.location.search).get("renderer"),
     },
   });
 }

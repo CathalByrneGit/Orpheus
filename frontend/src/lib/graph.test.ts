@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  CENTRE_COLOUR,
+  SIGMA_THRESHOLD,
+  centreTransform,
+  chooseRenderer,
+  drawableEdges,
+  edgeColour,
+  edgeSize,
+  lighten,
+  nodeColour,
+  sigmaNodeSize,
   clampScale,
   fitTransform,
   isDimmed,
@@ -198,5 +208,102 @@ describe("colour", () => {
     const many = coloursForTypes("abcdefghij".split(""));
     expect(many.get("h")).toBe(OVERFLOW_COLOUR);
     expect(many.get("a")).not.toBe(OVERFLOW_COLOUR);
+  });
+});
+
+describe("centreTransform", () => {
+  it("puts the point in the middle of the frame", () => {
+    const t = centreTransform({ x: 100, y: 50 }, { k: 1 }, 800, 560);
+    expect(100 * t.k + t.x).toBe(400);
+    expect(50 * t.k + t.y).toBe(280);
+  });
+  it("comes in to the floor but never zooms out", () => {
+    expect(centreTransform({ x: 0, y: 0 }, { k: 0.4 }, 800, 560).k).toBe(1);
+    expect(centreTransform({ x: 0, y: 0 }, { k: 2.5 }, 800, 560).k).toBe(2.5);
+  });
+});
+
+describe("renderer choice", () => {
+  it("keeps the SVG renderer for a graph it can draw well", () => {
+    expect(chooseRenderer(40)).toBe("svg");
+    expect(chooseRenderer(SIGMA_THRESHOLD)).toBe("svg");
+  });
+  it("switches to WebGL once the DOM would be the bottleneck", () => {
+    expect(chooseRenderer(SIGMA_THRESHOLD + 1)).toBe("sigma");
+  });
+  it("lets an explicit request win either way", () => {
+    expect(chooseRenderer(10, "sigma")).toBe("sigma");
+    expect(chooseRenderer(50000, "svg")).toBe("svg");
+  });
+  it("ignores a value it does not know", () => {
+    expect(chooseRenderer(10, "canvas")).toBe("svg");
+    expect(chooseRenderer(5000, "")).toBe("sigma");
+    expect(chooseRenderer(5000, null)).toBe("sigma");
+  });
+});
+
+describe("WebGL appearance", () => {
+  it("lightens toward white and tolerates what is not a colour", () => {
+    expect(lighten("#000000", 1)).toBe("#ffffff");
+    expect(lighten("#000000", 0)).toBe("#000000");
+    expect(lighten("#0072B2", 0.5)).toBe("#80b9d9");
+    expect(lighten("not a colour", 0.5)).toBe("not a colour");
+    expect(lighten("#000000", 9)).toBe("#ffffff");
+  });
+  it("washes out a page nobody has confirmed and leaves a confirmed one", () => {
+    expect(nodeColour("#0072B2", "confirmed")).toBe("#0072B2");
+    expect(nodeColour("#0072B2", "unconfirmed")).not.toBe("#0072B2");
+    expect(nodeColour("#0072B2", "proposed")).toBe(nodeColour("#0072B2", "unconfirmed"));
+  });
+  it("sizes by relations, floored and capped, with the centre largest", () => {
+    expect(sigmaNodeSize(0)).toBeGreaterThan(2);
+    expect(sigmaNodeSize(4)).toBeGreaterThan(sigmaNodeSize(1));
+    expect(sigmaNodeSize(10_000)).toBe(16);
+    expect(sigmaNodeSize(0, true)).toBeGreaterThan(sigmaNodeSize(0));
+    expect(CENTRE_COLOUR).toBe("#111111");
+  });
+  it("draws an unchecked relation paler than a checked one", () => {
+    const checked = { n_confirmed: 1, from_entity_id: "a", to_entity_id: "b" };
+    const unchecked = { ...checked, n_confirmed: 0 };
+    expect(edgeColour(checked, null)).not.toBe(edgeColour(unchecked, null));
+  });
+  it("dims an edge only when something else is selected", () => {
+    const e = { n_confirmed: 1, from_entity_id: "a", to_entity_id: "b" };
+    expect(edgeColour(e, "c")).not.toBe(edgeColour(e, null));
+    expect(edgeColour(e, "a")).toBe(edgeColour(e, null));
+    expect(edgeColour(e, "b")).toBe(edgeColour(e, null));
+  });
+  it("makes an edge heavier with more documents, to a limit", () => {
+    expect(edgeSize({ n_documents: 5 })).toBeGreaterThan(edgeSize({ n_documents: 1 }));
+    expect(edgeSize({ n_documents: 500 })).toBe(3);
+  });
+});
+
+describe("drawableEdges", () => {
+  const nodes = [node("a"), node("b"), node("c")];
+  const edge = (from: string, to: string, docs: number, type = "t"): MapEdge => ({
+    from_entity_id: from,
+    to_entity_id: to,
+    from_name: from,
+    to_name: to,
+    link_type_id: type,
+    n_documents: docs,
+    n_sources: docs,
+    n_confirmed: 0,
+    max_confidence: 1,
+  });
+  it("drops an edge whose end is not in the graph", () => {
+    expect(drawableEdges(nodes, [edge("a", "zzz", 1)])).toEqual([]);
+  });
+  it("drops a relation of a page to itself", () => {
+    expect(drawableEdges(nodes, [edge("a", "a", 1)])).toEqual([]);
+  });
+  it("keeps one edge per pair, the better evidenced, in either direction", () => {
+    const got = drawableEdges(nodes, [edge("a", "b", 1, "x"), edge("b", "a", 3, "y")]);
+    expect(got).toHaveLength(1);
+    expect(got[0].link_type_id).toBe("y");
+  });
+  it("keeps distinct pairs", () => {
+    expect(drawableEdges(nodes, [edge("a", "b", 1), edge("b", "c", 1)])).toHaveLength(2);
   });
 });

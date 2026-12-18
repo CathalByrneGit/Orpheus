@@ -219,6 +219,92 @@ def require(store: Store, actor: dict | None, document_id: str, action: str) -> 
             f"Not permitted to {action} document {document_id}. Ask its owner for access.")
 
 
+# ---------------------------------------------------------------------------
+# Deciding on pages: domains and their curators
+# ---------------------------------------------------------------------------
+#
+# Separate from `can()` on purpose. `can()` answers what a person may do with a
+# *document*; this answers who may *decide* on a wiki page -- confirm it, reject
+# it, rename it, merge it. Seeing a page is still the documents' rule
+# (`visibility.py`); a domain governs deciding and nothing else.
+
+def can_curate(store: Store, actor: dict | None, entity_id: str) -> bool:
+    """May this person decide on this page?
+
+    Everyone may if the page's domain has no curators or it has no domain --
+    which is every page in a store that has not set any up. Once a domain has
+    curators, only they and administrators may. No actor is never a curator.
+    """
+    if actor and actor.get("is_admin"):
+        return True
+    from . import domains
+    domain = domains.domain_of(store, entity_id)
+    if domain is None or not domains.is_stewarded(store, domain["domain_id"]):
+        return True
+    if not actor:
+        return False
+    return store.scalar(
+        "SELECT 1 FROM domain_curators WHERE domain_id = ? AND actor_id = ?",
+        (domain["domain_id"], actor.get("actor_id"))) is not None
+
+
+def require_curator(store: Store, actor: dict | None, entity_id: str) -> None:
+    if can_curate(store, actor, entity_id):
+        return
+    from . import domains
+    domain = domains.domain_of(store, entity_id)
+    names = ", ".join(c["display_name"] for c in
+                      domains.curators_of(store, domain["domain_id"]))
+    raise PermissionDenied(
+        f"Pages in {domain['name']} are decided by its curators: {names}. "
+        "You can read this page; ask one of them to confirm or change it.")
+
+
+def can_manage_domain(store: Store, actor: dict | None, domain_id: str) -> bool:
+    """Administrators, and the curators of that domain, who may hand the work on."""
+    if actor and actor.get("is_admin"):
+        return True
+    return bool(actor) and store.scalar(
+        "SELECT 1 FROM domain_curators WHERE domain_id = ? AND actor_id = ?",
+        (domain_id, actor.get("actor_id"))) is not None
+
+
+def can_work_gap(store: Store, actor: dict | None, gap: dict) -> bool:
+    """May this person see and act on this knowledge gap?
+
+    Administrators, and the curators of the gap's domain. A gap nobody has
+    routed yet is for administrators: it is what somebody typed, and nobody has
+    yet said whose area it is.
+    """
+    if actor and actor.get("is_admin"):
+        return True
+    if not actor or not gap.get("domain_id"):
+        return False
+    return store.scalar(
+        "SELECT 1 FROM domain_curators WHERE domain_id = ? AND actor_id = ?",
+        (gap["domain_id"], actor.get("actor_id"))) is not None
+
+
+def can_work_feedback(store: Store, actor: dict | None, entity_id: str) -> bool:
+    """May this person read and settle feedback on this page?
+
+    Administrators, and the curators of the page's domain. Not "anyone who may
+    decide on it": a page in an open domain is decidable by everyone, and feedback
+    on it should not be broadcast to everyone.
+    """
+    if actor and actor.get("is_admin"):
+        return True
+    if not actor:
+        return False
+    from . import domains
+    domain = domains.domain_of(store, entity_id)
+    if domain is None:
+        return False
+    return store.scalar(
+        "SELECT 1 FROM domain_curators WHERE domain_id = ? AND actor_id = ?",
+        (domain["domain_id"], actor.get("actor_id"))) is not None
+
+
 def share_document(store: Store, document_id: str, actor_id: str,
                    role: str, granted_by: dict | str) -> str:
     store.assert_writable()

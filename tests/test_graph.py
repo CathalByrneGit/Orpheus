@@ -685,3 +685,119 @@ def _grow(store, n, connect=True):
                 (f"edg_grow{i}", f"ins_grow{i-1}", f"ins_grow{i}", "party_to",
                  "doc_1", "ai_local", 1.0, "unconfirmed"))
     store.conn.commit()
+
+
+# -- finding a page by name --------------------------------------------------
+
+def _find(store, q, **kw):
+    from orpheus.find import find_pages
+    return find_pages(store, q, **kw)
+
+
+def test_find_ranks_exact_before_prefix_before_substring(corpus):
+    corpus.execute(
+        "INSERT INTO entities (entity_id, type_id, canonical_name, naive_key,"
+        " source, confidence, status, created_at) VALUES"
+        " ('ent_x','Company','Ardmore','ardmore','human',1,'confirmed',datetime('now')),"
+        " ('ent_y','Company','Ardmore Digital Ltd','ardmore digital','human',1,'confirmed',datetime('now')),"
+        " ('ent_z','Company','Old Ardmore Holdings','old ardmore holdings','human',1,'confirmed',datetime('now'))")
+    hits = _find(corpus, "ardmore")["hits"]
+    assert [h["entity_id"] for h in hits] == ["ent_x", "ent_y", "ent_z"]
+    assert [h["match"] for h in hits] == ["exact", "starts with", "all words"]
+
+
+def test_find_survives_a_typo_but_not_a_two_letter_query(corpus):
+    assert _find(corpus, "Compnay A")["hits"][0]["entity_id"] == "ent_A"
+    assert _find(corpus, "zq")["hits"] == []
+
+
+def test_find_matches_a_name_the_page_was_written_under(corpus):
+    corpus.execute("UPDATE instances_Company SET name = 'Acme Trading'"
+                   " WHERE instance_id = 'i_A_doc_1'")
+    hit = _find(corpus, "acme")["hits"][0]
+    assert hit["entity_id"] == "ent_A"
+    assert hit["matched"] == "Acme Trading"
+
+
+def test_find_follows_a_merge_and_hides_rejected_pages(corpus):
+    corpus.execute("UPDATE entities SET merged_into = 'ent_A' WHERE entity_id = 'ent_B'")
+    corpus.execute("UPDATE entities SET status = 'rejected' WHERE entity_id = 'ent_C'")
+    ids = {h["entity_id"] for h in _find(corpus, "company")["hits"]}
+    assert "ent_B" not in ids and "ent_C" not in ids and "ent_A" in ids
+
+
+def test_find_only_lists_pages_the_reader_may_see(corpus):
+    class Blind:
+        unrestricted = False
+        def sees_entity(self, entity_id):
+            return entity_id != "ent_A"
+    found = _find(corpus, "company a", viewer=Blind())
+    assert "ent_A" not in {h["entity_id"] for h in found["hits"]}
+
+
+def test_find_matches_initials_of_a_long_name_only(corpus):
+    corpus.execute(
+        "INSERT INTO entities (entity_id, type_id, canonical_name, naive_key,"
+        " source, confidence, status, created_at) VALUES"
+        " ('ent_h','Company','Health Service Executive','hse','human',1,'confirmed',datetime('now'))")
+    hit = _find(corpus, "hse")["hits"][0]
+    assert (hit["entity_id"], hit["match"]) == ("ent_h", "initials")
+    # Two-word names are not abbreviated this way, and two letters match too much.
+    assert _find(corpus, "ca")["hits"] == []
+
+
+# -- exporting reviewed facts as RDF -----------------------------------------
+
+def _facts(store, **kw):
+    pytest.importorskip("rdflib")
+    import rdflib
+    from orpheus.rdf import export_turtle
+    text = export_turtle(bundle_mod.active(store), store=store, facts=True, **kw)
+    g = rdflib.Graph()
+    g.parse(data=text, format="turtle")
+    return g
+
+
+def _link_predicate(g, a, b):
+    import rdflib
+    return [str(p) for p in g.predicates(
+        rdflib.URIRef(f"urn:orpheus:entity:ent_{a}"),
+        rdflib.URIRef(f"urn:orpheus:entity:ent_{b}"))]
+
+
+def test_facts_export_leaves_out_a_relation_nobody_confirmed(corpus):
+    g = _facts(corpus)
+    # Every extracted edge in the fixture is unconfirmed.
+    assert _link_predicate(g, "A", "B") == []
+    # The pages themselves were confirmed, so they are there.
+    import rdflib
+    assert (rdflib.URIRef("urn:orpheus:entity:ent_A"), None, None) in g
+
+
+def test_a_confirmed_relation_is_exported_with_the_documents_behind_it(corpus):
+    import rdflib
+    corpus.execute("UPDATE edges SET status = 'confirmed'"
+                   " WHERE edge_id IN ('edge_AB_doc_1', 'edge_AB_doc_2')")
+    g = _facts(corpus)
+    assert _link_predicate(g, "A", "B") == [
+        "http://orpheus.local/ontology/contract-core#subcontracts_to"]
+    statement = next(g.subjects(rdflib.RDF.type, rdflib.RDF.Statement))
+    docs = {str(d) for d in g.objects(
+        statement, rdflib.URIRef("http://purl.org/dc/terms/source"))}
+    # Only the two documents whose assertion was confirmed, not the third.
+    assert docs == {"urn:orpheus:document:doc_1", "urn:orpheus:document:doc_2"}
+
+
+def test_facts_export_hides_pages_the_reader_may_not_see(corpus):
+    import rdflib
+    corpus.execute("UPDATE edges SET status = 'confirmed' WHERE edge_id LIKE 'edge_AB%'")
+
+    class Blind:
+        unrestricted = False
+        def sees_entity(self, entity_id): return entity_id != "ent_A"
+        def can_view(self, document_id): return True
+        def sees_edge(self, document_id, a, b): return "ent_A" not in (a, b)
+        def can_view_all(self, ids): return True
+    g = _facts(corpus, viewer=Blind())
+    assert (rdflib.URIRef("urn:orpheus:entity:ent_A"), None, None) not in g
+    assert _link_predicate(g, "A", "B") == []

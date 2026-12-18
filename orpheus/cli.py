@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import analysis, auth, bundle as bundle_mod, classify, concepts
 from . import datasette_config, extract as extract_mod, ingest as ingest_mod
+from . import sources as sources_mod
 from . import asof as asof_mod
 from . import obligations as obligations_mod
 from . import quality, redact, review, textract
@@ -130,6 +131,78 @@ def cmd_serve(args) -> int:
     return subprocess.call(shlex.split(command))
 
 
+def cmd_mcp(args) -> int:
+    """Serve the wiki to an agent over MCP (stdio), as a client of a running
+    Datasette. Reads the token from ORPHEUS_MCP_TOKEN, never the command line."""
+    import os
+
+    from . import mcp_server
+    try:
+        mcp_server.serve(args.url, os.environ.get("ORPHEUS_MCP_TOKEN", ""))
+    except mcp_server.ToolFailed as exc:
+        raise OrpheusError(str(exc)) from None
+    return 0
+
+
+def cmd_eval(args) -> int:
+    """Ask the same questions with and without the wiki, and compare what each
+    puts in front of a model. `--demo` runs the shipped five-document corpus on a
+    throwaway store; otherwise give `--questions` and the store to measure."""
+    from . import ontology_eval as ev
+    from .visibility import Reader
+
+    if args.demo:
+        report = ev.run_demo(budget=args.budget)
+    else:
+        if not args.questions:
+            raise OrpheusError("Give `--questions FILE` for this store, or `--demo`.")
+        spec = ev.load_questions(args.questions)
+        store = open_store(args, mode="read")
+        try:
+            actor = (store.one("SELECT * FROM actors WHERE actor_id = ?",
+                               (args.actor_id,)) if args.actor_id else None)
+            if args.actor_id and actor is None:
+                raise OrpheusError(f"No actor {args.actor_id!r}.")
+            # Unrestricted unless asked to be somebody: this is an operator's
+            # measurement. `--actor-id` shows what that person's agent would get.
+            viewer = Reader(store, dict(actor) if actor
+                            else {"actor_id": None, "is_admin": True})
+            report = {"corpus": spec["name"], "note": spec["note"],
+                      **ev.run(store, spec["questions"], viewer=viewer,
+                               budget=args.budget)}
+        finally:
+            store.close()
+    if args.json:
+        emit(report, True)
+    else:
+        print(_eval_table(report))
+    return 0
+
+
+def _eval_table(r: dict) -> str:
+    pct = lambda v: "  --" if v is None else f"{v * 100:3.0f}%"  # noqa: E731
+    lines = [f"{r['corpus']}: {r['n_questions']} questions, {r['budget']} characters each",
+             ""]
+    if r.get("note"):
+        lines += [r["note"], ""]
+    lines.append(f"{'':16}{'recall':>9}{'flags':>9}{'chars':>9}")
+    for arm, label in (("without", "without wiki"), ("with", "with wiki")):
+        a = r["arms"][arm]
+        flags = pct(a["flags"]) if a["n_flag_questions"] else "  --"
+        lines.append(f"{label:16}{pct(a['recall']):>9}{flags:>9}{a['mean_chars']:>9}")
+    lines += ["", "by kind (recall, without -> with):"]
+    for kind, arms in r["by_kind"].items():
+        lines.append(f"  {kind:16}{pct(arms['without']['recall'])} -> {pct(arms['with']['recall'])}")
+    if r["only_with"]:
+        lines.append(f"\nonly with the wiki:    {', '.join(r['only_with'])}")
+    if r["only_without"]:
+        lines.append(f"only without the wiki: {', '.join(r['only_without'])}")
+    if r["neither"]:
+        lines.append(f"neither:               {', '.join(r['neither'])}")
+    lines += ["", r["caveat"]]
+    return "\n".join(lines)
+
+
 def cmd_token(args) -> int:
     store = open_store(args)
     try:
@@ -168,19 +241,35 @@ def cmd_ingest(args) -> int:
     transaction: one unreadable PDF in a hundred should cost that document, not
     the run.
     """
-    paths = _documents_under(Path(args.path))
+    root = Path(args.path)
+    paths = _documents_under(root)
     if not paths:
         raise OrpheusError(f"No documents under {args.path}.")
 
     store = open_store(args)
     results = []
     try:
+        # One run for the whole directory, so everything that came in together
+        # can be asked about together. Paths are recorded relative to it and
+        # starting with its own name -- never absolute, which would be a
+        # username and a directory layout in the database.
+        run_root = root.resolve()
+        with store.transaction():
+            ingest_id = sources_mod.begin_ingest(
+                store, "cli", run_root.name if root.is_dir() else None,
+                args.actor_id)
         for path in paths:
             entry: dict = {"path": str(path)}
             try:
+                found = (f"{run_root.name}/{path.resolve().relative_to(run_root).as_posix()}"
+                         if root.is_dir() else path.name)
                 document = ingest_mod.ingest(store, path, actor_id=args.actor_id,
                                              storage_root=args.storage_root,
-                                             visibility=args.visibility)
+                                             visibility=args.visibility,
+                                             ingest_id=ingest_id,
+                                             original_path=found,
+                                             original_mtime=sources_mod.mtime_of(path),
+                                             source_kind="cli")
                 entry.update(document_id=document["document_id"],
                              pages=document.get("n_pages"),
                              duplicate=bool(document.get("duplicate")))
@@ -232,7 +321,8 @@ def _summarise(entry: dict, extracting: bool) -> str:
     if entry.get("error"):
         return entry["error"]
     if entry.get("duplicate"):
-        return "already ingested"
+        return "already ingested" + (", location recorded"
+                                    if entry.get("source_recorded") else "")
     if not extracting:
         return f"ingested, {entry.get('pages') or 0} page(s)"
 
@@ -1569,6 +1659,90 @@ def cmd_config(args) -> int:
     return 0
 
 
+def _domain_id(store, ref: str) -> str:
+    """A domain by id or by name, so nobody has to copy `dom_…` around."""
+    from . import domains
+    for d in domains.list_domains(store):
+        if ref in (d["domain_id"], d["name"]) or ref.lower() == d["name"].lower():
+            return d["domain_id"]
+    raise OrpheusError(f"No domain {ref!r}. `orpheus domain list` shows them.")
+
+
+def cmd_domain(args) -> int:
+    """Who decides on which pages. See `orpheus/domains.py`."""
+    from . import domains
+
+    store = open_store(args, mode="read" if args.action == "list" else "write")
+    try:
+        if args.action == "list":
+            result = {"domains": domains.list_domains(store),
+                      "types": domains.all_types(store)}
+        else:
+            if args.action != "list" and not args.actor_id:
+                raise OrpheusError("Give --actor-id: this is recorded in the history.")
+            if args.action == "create":
+                result = {"domain_id": domains.create_domain(
+                    store, args.ref, args.actor_id, description=args.description)}
+            else:
+                domain_id = _domain_id(store, args.ref)
+                if args.action == "assign-type":
+                    result = domains.assign_type(store, domain_id, args.what, args.actor_id)
+                elif args.action == "add-curator":
+                    result = {"curators": domains.add_curator(
+                        store, domain_id, args.what, args.actor_id)}
+                elif args.action == "remove-curator":
+                    result = {"curators": domains.remove_curator(
+                        store, domain_id, args.what, args.actor_id)}
+                else:
+                    result = domains.retire_domain(store, domain_id, args.actor_id)
+    finally:
+        store.close()
+    emit(result, args.json)
+    return 0
+
+
+def _ontology_rdf(args) -> int:
+    """`ontology export` and `ontology import`: the ontology as OWL.
+
+    Import writes a draft bundle to `--out` and never touches the store, so it
+    needs no store at all; registering is the separate step `draft --register`
+    is, for the same reason.
+    """
+    from . import rdf
+
+    if args.action == "import":
+        if not args.candidate_id:
+            raise OrpheusError("Give the OWL/RDF file to import.")
+        result = rdf.import_ontology(
+            Path(args.candidate_id).read_text(), fmt=args.rdf_format,
+            bundle_id=args.bundle_id, bundle_version=args.bundle_version,
+            name=args.name, primary_type=args.type_id or None,
+            named=args.named or None,
+            document_types=args.document_type or None)
+        if args.out:
+            Path(args.out).write_text(json.dumps(result["bundle"], indent=2) + "\n")
+            result["written"] = args.out
+        result.pop("bundle", None)
+        emit(result, args.json)
+        return 0
+
+    store = open_store(args, mode="read")
+    try:
+        bundle = bundle_mod.active(store)
+        if bundle is None:
+            raise OrpheusError("No ontology is registered in this store.")
+        text = rdf.export_turtle(bundle, base=args.base, store=store,
+                                 facts=args.facts)
+    finally:
+        store.close()
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"Wrote {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def cmd_ontology(args) -> int:
     """Survey a corpus that has no ontology, review what it proposes, draft one.
 
@@ -1579,6 +1753,8 @@ def cmd_ontology(args) -> int:
     """
     from . import ontology
 
+    if args.action in ("export", "import"):
+        return _ontology_rdf(args)
     store = open_store(args, mode="read" if args.action == "candidates"
                        else "write")
     try:
@@ -1721,6 +1897,18 @@ def build_parser() -> argparse.ArgumentParser:
     actor.add_argument("--email")
     actor.add_argument("--admin", action="store_true")
 
+    evaluate = add("eval", cmd_eval, "compare answers' evidence with and without the wiki")
+    evaluate.add_argument("--demo", action="store_true",
+                          help="the shipped five-document corpus, on a throwaway store")
+    evaluate.add_argument("--questions", help="a question file to run against --db")
+    evaluate.add_argument("--budget", type=int, default=1200,
+                          help="characters of context each arm may use (default 1200)")
+    evaluate.add_argument("--actor-id", help="measure what this person's agent would get")
+
+    mcp = add("mcp", cmd_mcp, "serve the wiki to an agent over MCP (needs the mcp extra)")
+    mcp.add_argument("--url", default="http://127.0.0.1:8001",
+                     help="the running Datasette (default %(default)s)")
+
     token = add("token", cmd_token, "mint an API token for an actor")
     token.add_argument("actor_id")
     token.add_argument("--label")
@@ -1822,13 +2010,25 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--document-id")
     report.add_argument("--min-reviewed", type=int, default=5)
 
+    domain = add("domain", cmd_domain, "who decides on which pages")
+    domain.add_argument("action", choices=("list", "create", "assign-type",
+                                           "add-curator", "remove-curator",
+                                           "retire"))
+    domain.add_argument("ref", nargs="?",
+                        help="the domain (id or name); for `create`, its name")
+    domain.add_argument("what", nargs="?",
+                        help="the type id, or the actor id of the curator")
+    domain.add_argument("--actor-id", help="who is doing this, for the history")
+    domain.add_argument("--description")
+
     onto = add("ontology", cmd_ontology,
                "propose an ontology for a corpus that has none")
     onto.add_argument("action",
                       choices=("survey", "candidates", "review", "reopen",
-                               "draft"))
+                               "draft", "export", "import"))
     onto.add_argument("candidate_id", nargs="?",
-                      help="for `review` and `reopen`")
+                      help="for `review` and `reopen`; for `import`, the "
+                           "OWL/RDF file to read")
     onto.add_argument("--actor-id")
     onto.add_argument("--engine",
                       help="deterministic (default), or a general model")
@@ -1863,7 +2063,15 @@ def build_parser() -> argparse.ArgumentParser:
     onto.add_argument("--jurisdiction", action="append", default=[],
                       help="the classifier's jurisdiction vocabulary; "
                            "repeatable")
-    onto.add_argument("--out", help="write the drafted bundle here")
+    onto.add_argument("--out", help="write the drafted bundle (or the export) here")
+    onto.add_argument("--facts", action="store_true",
+                      help="export: include reviewed pages and relations")
+    onto.add_argument("--base", help="export: the IRI namespace to mint under")
+    onto.add_argument("--format", dest="rdf_format",
+                      help="import: turtle, xml, json-ld or nt (default: guess)")
+    onto.add_argument("--named", action="append", default=[],
+                      help="import: types that get a `name`, and so a wiki "
+                           "page; repeatable, or '*' for all")
     onto.add_argument("--register", action="store_true",
                       help="register and apply the draft, if it has no problems")
 

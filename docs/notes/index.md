@@ -59,6 +59,14 @@ out would have made the wiki misleading rather than merely incomplete:
 
 | Document | What it covers |
 |---|---|
+| [Domains](domains.md) | Who decides on which pages, and what a curator can and cannot change |
+| [MCP](mcp.md) | Connecting an agent: what it can do, how it authenticates, why it is not a second writer |
+| [Ontology eval](ontology-eval.md) | `orpheus eval`: the same questions with and without the wiki, what it measures and what it cannot |
+| [Authority](authority.md) | How the agent's lookups are ranked, and why it is levels with reasons and not a score |
+| [Gaps](gaps.md) | Turning a search that found nothing into a task for the right curator |
+| [Insights](insights.md) | What the health numbers mean and what the search log keeps |
+| [Sources](sources.md) | Where each copy of a document was found, and the folders derived from it |
+| [Superseded documents](supersedes.md) | Planned, not built: linking a revised document to the one it replaces |
 | [Where an ontology comes from](ontology.md) | Surveying a corpus that has no bundle yet — and why the machine proposes types but never authors them |
 | [Data model](data-model.md) | Every table in the store, the ontology bundle, and the confidence rubric |
 | [Pipeline walkthrough](pipeline-walkthrough.md) | Steps 1–9, in execution order, with the function that runs each |

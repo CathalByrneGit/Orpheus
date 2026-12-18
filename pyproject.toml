@@ -25,6 +25,10 @@ server = ["datasette>=1.0a32"]
 # keep working when it is absent -- the hook returns nothing and the rest of
 # Datasette is unaffected.
 agent = ["datasette-agent>=0.1a0"]
+# Serves the wiki to agents elsewhere (Claude Desktop, Claude Code) over the Model
+# Context Protocol. An extra because only `orpheus mcp` imports it; the tools
+# themselves are stdlib and are tested without it.
+mcp = ["mcp>=2"]
 # Batch operations with a progress UI, a per-row error table and cancel, over a
 # selection the user makes in Datasette. An extra for the same reasons as the
 # agent. Needs 0.7: 0.5.1 500s on Datasette 1.0.
@@ -86,11 +90,14 @@ search = ["sqlite-utils>=3.36"]
 # SQLite cannot do it in place, and the create/copy/drop/rename dance has to
 # preserve indexes and foreign keys. Same package as `search`.
 schema = ["sqlite-utils>=3.36"]
+# Reading an OWL/RDFS ontology (Turtle, RDF/XML, N-Triples, JSON-LD) into a
+# draft bundle. Writing Turtle needs nothing: only the parser is third-party.
+rdf = ["rdflib>=7"]
 pdf = ["pdfminer.six"]
 ocr = ["pytesseract", "pillow"]
 dev = ["pytest>=7", "datasette>=1.0a32", "httpx", "pyyaml", "jsonschema",
        "langextract>=1.6", "llm>=0.20", "llm-echo", "sqlite-utils>=3.36",
-       "rapidfuzz>=3", "networkx>=3", "datasette-cron>=0.0.1a2",
+       "rapidfuzz>=3", "networkx>=3", "rdflib>=7", "mcp>=2", "datasette-cron>=0.0.1a2",
        "datasette-paper>=0.0.2a17",
        "datasette-enrichments>=0.7a0"]
 
@@ -103,7 +110,8 @@ include = ["orpheus*"]
 [tool.setuptools.package-data]
 # schemas/ included deliberately: validate() reads the vendored ontologySpecR
 # schema at runtime, so an installed copy without it cannot validate a bundle.
-orpheus = ["bundles/*.json", "benchmarks/*.json", "schemas/*.json"]
+orpheus = ["bundles/*.json", "benchmarks/*.json", "benchmarks/ontology-demo/*.json",
+           "benchmarks/ontology-demo/documents/*.txt", "schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

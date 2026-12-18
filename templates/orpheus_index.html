@@ -6,6 +6,18 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
+{% if folder or folders %}
+<p class="o-crumbs">
+  <a href="{{ urls.path('/-/orpheus') }}">All documents</a>
+  {% for crumb in breadcrumb %} / <a href="{{ urls.path('/-/orpheus') }}?folder={{ crumb.path|urlencode }}">{{ crumb.name }}</a>{% endfor %}
+</p>
+{% if folders %}
+<p class="o-folders">
+  {% for f in folders %}<a href="{{ urls.path('/-/orpheus') }}?folder={{ f.path|urlencode }}">{{ f.name }}/</a> <span class="faint">{{ f.n_documents }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+</p>
+{% endif %}
+{% endif %}
+
 {% if documents %}
 <table class="rows-and-columns">
   <thead><tr><th>Document</th><th>Type</th><th>Review</th><th>Added</th></tr></thead>

@@ -121,3 +121,16 @@ body.orph {
 .o-row { display: flex; gap: .4rem; }
 .o-row input { flex: 1; min-width: 0; }
 @media (max-width: 70rem) { .o-bar { flex-wrap: wrap; } .o-search { order: 4; flex-basis: 100%; padding-bottom: .5rem; } .orph header.hd .o-search input { width: 100%; } }
+
+/* Domains */
+.orph .o-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .35rem 0; }
+.orph .o-manage > summary { cursor: pointer; color: var(--o-muted); }
+.orph .o-stewarded { margin: .25rem 0 1rem; color: var(--o-muted); }
+
+/* Folders, derived from where files were found */
+.orph .o-crumbs, .orph .o-folders { margin: .25rem 0 .75rem; }
+.orph .o-found ul { margin: .35rem 0 0; padding-left: 1.1rem; }
+
+/* Knowledge gaps */
+.orph .o-gap { padding: .6rem 0; border-top: 1px solid var(--o-rule); }
+.orph .o-gap p { margin: .25rem 0; }

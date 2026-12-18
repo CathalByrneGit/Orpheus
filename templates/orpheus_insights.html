@@ -1,0 +1,74 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Insights{% endblock %}
+{% block content %}
+<h1>Insights</h1>
+
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+{% if note %}<p class="message-info">{{ note }}</p>{% endif %}
+
+{% set p = h.pages %}
+<p>
+  {{ p.n_pages }} {{ "page" if p.n_pages == 1 else "pages" }}, {{ p.confirmed }} confirmed.
+  {% if p.awaiting %}<strong>{{ p.awaiting }} waiting</strong>{% if p.oldest_waiting_days is not none %}, the oldest {{ p.oldest_waiting_days }} {{ "day" if p.oldest_waiting_days == 1 else "days" }}{% endif %}.{% else %}Nothing waiting.{% endif %}
+  {{ h.documents.total }} {{ "document" if h.documents.total == 1 else "documents" }}{% if h.documents.unextracted %}, <strong>{{ h.documents.unextracted }} not yet extracted</strong>{% endif %}.
+  {% if h.open_feedback %}<a href="{{ urls.path('/-/orpheus/gaps') }}">{{ h.open_feedback }} {{ "note" if h.open_feedback == 1 else "notes" }} on pages</a>.{% endif %}
+  {% if h.open_gaps %}<a href="{{ urls.path('/-/orpheus/gaps') }}">{{ h.open_gaps }} open {{ "gap" if h.open_gaps == 1 else "gaps" }}</a>.{% endif %}
+  {% if h.open_tensions %}{{ h.open_tensions }} open {{ "conflict" if h.open_tensions == 1 else "conflicts" }}.{% endif %}
+</p>
+
+{% if h.unstewarded %}
+<p class="warn">No curator for {{ h.unstewarded|join(", ") }}. Anyone can decide on those pages.</p>
+{% endif %}
+
+{% if h.domains or h.unassigned.n_pages %}
+<table class="rows-and-columns">
+  <thead><tr><th>Domain</th><th>Pages</th><th>Confirmed</th><th>Waiting</th><th>Oldest</th><th>Gaps</th><th>Curators</th></tr></thead>
+  <tbody>
+  {% for d in h.domains %}
+    <tr>
+      <td><a href="{{ urls.path('/-/orpheus/wiki') }}?domain={{ d.domain_id }}">{{ d.name }}</a></td>
+      <td>{{ d.n_pages }}</td>
+      <td>{% if d.reviewed_share is not none %}{{ (d.reviewed_share * 100)|round|int }}%{% else %}&mdash;{% endif %}</td>
+      <td>{{ d.awaiting or "&mdash;"|safe }}</td>
+      <td>{% if d.oldest_waiting_days is not none %}{{ d.oldest_waiting_days }}d{% else %}&mdash;{% endif %}</td>
+      <td>{{ d.n_gaps or "&mdash;"|safe }}</td>
+      <td>{{ d.curators|join(", ") or "none" }}</td>
+    </tr>
+  {% endfor %}
+  {% if h.unassigned.n_pages %}
+    <tr>
+      <td><a href="{{ urls.path('/-/orpheus/wiki') }}?domain=none">No domain</a></td>
+      <td>{{ h.unassigned.n_pages }}</td>
+      <td>{% if h.unassigned.reviewed_share is not none %}{{ (h.unassigned.reviewed_share * 100)|round|int }}%{% else %}&mdash;{% endif %}</td>
+      <td>{{ h.unassigned.awaiting or "&mdash;"|safe }}</td>
+      <td>{% if h.unassigned.oldest_waiting_days is not none %}{{ h.unassigned.oldest_waiting_days }}d{% else %}&mdash;{% endif %}</td>
+      <td>{{ h.unrouted_gaps or "&mdash;"|safe }}</td>
+      <td>&mdash;</td>
+    </tr>
+  {% endif %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if h.misses is defined %}
+<h2>Searched for, not found</h2>
+{% if h.misses %}
+<table class="rows-and-columns">
+  <thead><tr><th>Search</th><th>Times</th><th>Last</th><th></th></tr></thead>
+  <tbody>
+  {% for m in h.misses %}
+    <tr><td>{{ m.query }}</td><td>{{ m.n }}</td><td>{{ m.last_seen[:10] }}</td>
+    <td><form action="{{ urls.path('/-/orpheus/gaps/act') }}" method="post" class="o-inline">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="action" value="track">
+      <input type="hidden" name="back" value="insights">
+      <input type="hidden" name="query_key" value="{{ m.query_key }}">
+      <button type="submit">Track</button></form></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Every search so far found something.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

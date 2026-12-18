@@ -211,6 +211,9 @@ def redact_document(store: Store, document_id: str, *, actor_id: str | None = No
              "evaluations")
         wipe("document_pages WHERE document_id = ?", (document_id,), "pages")
         wipe("document_shares WHERE document_id = ?", (document_id,), "shares")
+        # Where the file was found. A path is often a name, so it goes with the
+        # file; the run it belonged to stays, because other documents share it.
+        wipe("document_sources WHERE document_id = ?", (document_id,), "sources")
         wipe("reading_passages WHERE document_id = ?", (document_id,), "passages")
 
         if instance_ids:
@@ -263,6 +266,20 @@ def redact_document(store: Store, document_id: str, *, actor_id: str | None = No
             for entity_id in orphaned:
                 store.execute("DELETE FROM entity_mentions WHERE entity_id = ?",
                               (entity_id,))
+                # What points at the page goes first: foreign keys are enforced,
+                # so a page still named by a domain assignment or an answered
+                # gap could not be deleted, and an erasure that cannot be
+                # carried out is the failure this module exists to prevent.
+                # The gap itself stays -- that it was answered is a fact about
+                # the queue, not about the document -- and loses only the
+                # pointer to a page that is gone.
+                store.execute("DELETE FROM entity_domains WHERE entity_id = ?",
+                              (entity_id,))
+                # What somebody said about a page that no longer exists.
+                store.execute("DELETE FROM page_feedback WHERE entity_id = ?",
+                              (entity_id,))
+                store.execute("UPDATE knowledge_gaps SET entity_id = NULL "
+                              "WHERE entity_id = ?", (entity_id,))
                 store.execute("DELETE FROM entities WHERE entity_id = ?",
                               (entity_id,))
                 # A recorded decision about whether two pages were the same

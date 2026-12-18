@@ -7,6 +7,9 @@
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
 <p class="muted">The machine proposes types and fields. You decide which to keep.</p>
+<p>Export the ontology as OWL:
+  <a href="{{ urls.path('/-/orpheus/ontology/export') }}">Turtle</a> &middot;
+  <a href="{{ urls.path('/-/orpheus/ontology/export') }}?facts=1">with reviewed facts</a></p>
 <details class="why"><summary>Why?</summary>
 <p><strong>The machine proposes; you decide.</strong> A survey is good at
   noticing that the same kind of thing keeps appearing and that it keeps

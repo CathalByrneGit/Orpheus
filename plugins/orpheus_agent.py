@@ -41,6 +41,7 @@ except ImportError:  # pragma: no cover - exercised by not installing the extra
 
 from orpheus import api as orpheus_api
 from orpheus import auth
+from orpheus import authority as authority_mod
 from orpheus import companion as companion_mod
 from orpheus import corroboration as corroboration_mod
 from orpheus import entities as entities_mod
@@ -223,6 +224,17 @@ def _sees_pages(*entity_ids):
     return check
 
 
+def _curates_pages(*entity_ids):
+    """Deciding on a page, as the API routes ask it: the page's curators and
+    administrators. Seeing a page is `_sees_pages`; this is the next question,
+    and a tool that records a decision must ask both."""
+    def check(store, viewer, who):
+        for page in entity_ids:
+            auth.require_curator(
+                store, who, entities_mod.get_entity(store, page)["entity_id"])
+    return check
+
+
 def _reg_admin(who):
     if not (who or {}).get("is_admin"):
         raise PermissionDenied("Reference data everybody's answers rest on is "
@@ -243,14 +255,19 @@ def _admin_only(who, what: str):
 async def find_entity(datasette, actor, query: str):
     """Is this name in the store, and in what state."""
     def run(store, viewer, who):
+        # Ranked by how far each page can be trusted, within how well its name
+        # matched -- so a confirmed page in an owned domain is read before a
+        # single document's unconfirmed say-so, and the reason is in the hit.
+        found = authority_mod.ranked_pages(store, query, viewer=viewer, limit=25)
         pages = [
-            {"entity_id": row["entity_id"], "name": row["canonical_name"],
-             "type_id": row["type_id"], "page_status": row["status"]}
-            for row in store.query(
-                "SELECT entity_id, canonical_name, type_id, status FROM entities "
-                "WHERE merged_into IS NULL AND canonical_name LIKE ? "
-                "ORDER BY canonical_name LIMIT 500", (f"%{query}%",))
-            if viewer.sees_entity(row["entity_id"])][:25]
+            {"entity_id": h["entity_id"], "name": h["canonical_name"],
+             "type_id": h["type_id"], "page_status": h["status"],
+             "match": h["match"], "authority": h["authority"]["level"],
+             "why": h["authority"]["reasons"],
+             "n_documents": h["authority"]["n_documents"],
+             "disputed": h["authority"]["disputed"],
+             "domain": h["authority"]["domain"]}
+            for h in found["hits"]]
         # Separates the two ways a name can be "not there": extracted but not
         # yet on a page, versus never picked up at all. Only the second is a
         # case for `orpheus_record`; the first is wiki work.
@@ -287,6 +304,12 @@ async def find_entity(datasette, actor, query: str):
                 for d in missed["linked_documents"]],
             "caveat": missed["caveat"],
             "reading": (
+                "Pages are listed best-evidenced first within how well the name "
+                "matched. `authority` says how far to rely on one: curated > "
+                "confirmed > corroborated > single-source > unevidenced, and "
+                "`why` gives the reason -- repeat it. A `disputed` page has "
+                "documents that disagree: say so. A high rank is not a "
+                "confirmation; report `page_status`. "
                 "Three different answers, and they need different words. A page "
                 "exists → say its state. Extracted but no page → it is in the "
                 "corpus and not in the wiki, which is not 'absent'. Named in a "
@@ -467,8 +490,12 @@ async def record_comparison(datasette, actor, context, entity_id: str,
                             other_entity_id: str, status: str, rationale: str):
     """Write down what was decided about two pages, and why."""
     actor_id = await _actor_id(datasette, actor)
-    refusal = await _refused(datasette, actor,
-                             _sees_pages(entity_id, other_entity_id))
+    def may_record(store, viewer, who):
+        _sees_pages(entity_id, other_entity_id)(store, viewer, who)
+        # A verdict that two pages are, or are not, the same thing decides on
+        # both of them, so it is the curators' to record where there are any.
+        _curates_pages(entity_id, other_entity_id)(store, viewer, who)
+    refusal = await _refused(datasette, actor, may_record)
     if refusal:
         return refusal
 
@@ -826,7 +853,8 @@ def _tools():
             description=_PREFER + "Look up whether a person or organisation is "
                         "in the Orpheus store, returning any entity pages and "
                         "how many mentions exist. Start here for 'is X in the "
-                        "database'.",
+                        "database'. Pages come best-evidenced first, each "
+                        "with its authority level and why.",
             input_schema={"type": "object", "properties": {
                 "query": {"type": "string",
                           "description": "A name or part of one"}},

@@ -213,3 +213,132 @@ export function labelThreshold(
   // than cut arbitrarily mid-tie.
   return ranked[most - 1];
 }
+
+/**
+ * The transform that puts one point in the middle of the frame.
+ *
+ * Used when a search result is chosen: selecting a node that is off-screen, or
+ * a speck at the fitted zoom, would leave the reader looking at a panel about
+ * something they cannot see. Never zooms *out* -- the reader chose the scale --
+ * but comes in to `minScale` so the node is findable.
+ */
+export function centreTransform(
+  point: { x: number; y: number },
+  current: { k: number },
+  width: number,
+  height: number,
+  minScale = 1,
+): { k: number; x: number; y: number } {
+  const k = clampScale(Math.max(current.k, minScale));
+  return { k, x: width / 2 - point.x * k, y: height / 2 - point.y * k };
+}
+
+/** One result from `/-/orpheus/find`. */
+export interface PageHit {
+  entity_id: string;
+  canonical_name: string;
+  type_id: string;
+  status: string;
+  n_mentions: number;
+  match: string;
+  /** The other name it was found under, when that is not its own. */
+  matched: string | null;
+}
+
+// -- the WebGL renderer ------------------------------------------------------
+//
+// The SVG renderer draws every node as a DOM element and relaxes the layout
+// with d3 on the main thread. That is right for the few hundred pages a young
+// corpus has, and it stops being right somewhere in the low thousands: the DOM
+// is what gives out first. Above that the same payload is drawn by Sigma on a
+// WebGL canvas. These are the decisions that do not need a GPU, so they can be
+// pinned in a test.
+
+export type Renderer = "svg" | "sigma";
+
+/** Past this many pages the SVG renderer is too slow to be the default. */
+export const SIGMA_THRESHOLD = 1500;
+
+/**
+ * Which renderer draws this graph. An explicit choice wins -- the reader asked,
+ * or a test did -- and anything else is decided by size. An unrecognised value
+ * is ignored, so a mistyped `?renderer=` still shows a map.
+ */
+export function chooseRenderer(nodeCount: number, requested?: string | null): Renderer {
+  if (requested === "svg" || requested === "sigma") return requested;
+  return nodeCount > SIGMA_THRESHOLD ? "sigma" : "svg";
+}
+
+/** Blend `#rrggbb` toward white. 0 leaves it alone, 1 is white. */
+export function lighten(hex: string, amount: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const t = Math.min(1, Math.max(0, amount));
+  const mix = (c: number) => Math.round(c + (255 - c) * t);
+  const out = (mix((n >> 16) & 255) << 16) | (mix((n >> 8) & 255) << 8) | mix(n & 255);
+  return `#${out.toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Node size on a WebGL canvas. Sigma sizes in pixels at the default zoom, and
+ * with thousands of nodes the SVG renderer's floor of 5 is too big to read the
+ * shape, so this starts smaller but keeps the same ordering by relations.
+ */
+export function sigmaNodeSize(degree: number, isCentre = false): number {
+  const base = Math.min(2.5 + Math.sqrt(Math.max(degree, 0)) * 2.2, 16);
+  return isCentre ? Math.max(base, 8) * 1.4 : base;
+}
+
+/**
+ * Colour of a node. Pages nobody has confirmed are washed out rather than drawn
+ * with a lower fill opacity, because the WebGL programs do not blend a node over
+ * its edges the way an SVG fill does; the reader still sees "faded = unchecked".
+ */
+export function nodeColour(base: string, status: string): string {
+  return status === "confirmed" ? base : lighten(base, 0.45);
+}
+
+/** The centre of an ego view: black where the SVG draws a black ring. */
+export const CENTRE_COLOUR = "#111111";
+const EDGE_CHECKED = "#888888";
+const EDGE_UNCHECKED = "#d0d0d0";
+const DIMMED = "#ececec";
+
+/**
+ * Colour of an edge. Sigma draws no dashes, so "nobody has confirmed this" is a
+ * paler line. Dimmed edges are those not touching the selection.
+ */
+export function edgeColour(
+  edge: Pick<MapEdge, "n_confirmed" | "from_entity_id" | "to_entity_id">,
+  selected: string | null,
+): string {
+  if (selected !== null && edge.from_entity_id !== selected && edge.to_entity_id !== selected) {
+    return DIMMED;
+  }
+  return isUnchecked(edge) ? EDGE_UNCHECKED : EDGE_CHECKED;
+}
+
+/** Edge width in pixels: more documents behind a relation, a heavier line. */
+export function edgeSize(edge: Pick<MapEdge, "n_documents">): number {
+  return Math.min(0.6 + edge.n_documents * 0.4, 3);
+}
+
+/**
+ * The edges that should be in the Sigma graph: both ends present, and the
+ * relation seen once. The payload can repeat a pair under a different link type
+ * and graphology (non-multi) refuses a second edge between the same two nodes,
+ * so the heavier one wins instead of an exception taking the map down.
+ */
+export function drawableEdges(nodes: MapNode[], edges: MapEdge[]): MapEdge[] {
+  const ids = new Set(nodes.map((n) => n.entity_id));
+  const best = new Map<string, MapEdge>();
+  for (const e of edges) {
+    if (!ids.has(e.from_entity_id) || !ids.has(e.to_entity_id)) continue;
+    if (e.from_entity_id === e.to_entity_id) continue;
+    const key = [e.from_entity_id, e.to_entity_id].sort().join("\u0000");
+    const held = best.get(key);
+    if (!held || e.n_documents > held.n_documents) best.set(key, e);
+  }
+  return [...best.values()];
+}

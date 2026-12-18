@@ -420,6 +420,47 @@ own. A false split is what to fail towards. 1 page became 169, and the same
 change removed a latent `NameError` in the scoped branch that had never fired
 only because its `or` short-circuits whenever the column is populated.
 
+## Bringing an ontology in or out as OWL
+
+```bash
+orpheus --db data/orpheus.sqlite ontology export --out ontology.ttl [--facts]
+pip install 'orpheus[rdf]'
+orpheus ontology import their.ttl --bundle-id their-core --type-id Organization \
+    --named '*' --out draft.json
+```
+
+Export needs nothing installed. Import needs `rdflib` and **only writes a draft
+bundle file**: registering is `bundle register`, a separate act, for the reason
+`draft` keeps. `warnings` lists what a bundle cannot hold; read them, because an
+OWL file's constraints do not survive the trip.
+
+| OWL / RDFS | Bundle |
+|---|---|
+| `owl:Class`, `rdfs:Class`, and any class a property names | object type |
+| datatype property, or a property ranging over an XSD type | property |
+| object property, or a property ranging over a class | link type |
+| `rdfs:subClassOf` | the subclass *copies* the parent's properties; links are not inherited |
+| several `rdfs:domain`s, or `owl:unionOf` | read as "any of these" (strict OWL says "all") |
+| `rdfs:label`, `rdfs:comment`, `skos:definition` | display name, description |
+
+Left out and counted: individuals, SKOS concepts, restrictions, property
+characteristics and inverses. A property called `status`, `source` or another
+provenance column is imported as `status_value`. Types get a `name` (and so a
+wiki page) only when you pass `--named`, since an ontology file does not say
+whether an `Invoice` is something people look up by name.
+
+`--facts` adds confirmed pages and relations. Each relation is a plain triple
+*and* an `rdf:Statement` listing the documents whose assertion was confirmed,
+because a triple alone cannot say who vouched for it. Machine guesses are never
+exported, and pages the requester may not read are left out.
+
+Tried on the W3C Organization ontology: 9 declared classes plus 6 borrowed from
+FOAF, PROV, SKOS and GoodRelations, imported to a valid bundle. Borrowed classes
+that share a local name with a declared one are qualified (`FoafOrganization`).
+All shipped bundles round-trip with the same types, properties, links and
+`Named` / `DocumentScoped` flags; engine interfaces such as `PageAnchored` do
+not.
+
 ## What this does not do
 
 - **It does not propose concepts, scores, actions or queries.** Those are

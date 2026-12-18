@@ -57,6 +57,12 @@ Under **More**:
 | Network, Map | How companies, people and contracts connect |
 | Questions | Connections that might be worth a look. Not findings |
 | Lint | Places the store may be misleading: missing quotations, unrecorded conflicts |
+| Domains | Business areas, and who decides on their pages. Once a domain has a curator, only they confirm, reject, rename or merge its pages; everyone can still read and propose |
+| Folders | Where each file was found. `orpheus ingest <dir>` records every file's path relative to that folder, and an identical file found elsewhere adds a location to the existing document instead of being dropped. Browse by folder on Documents; a document's page lists every location. Redacting a document deletes its paths |
+| Insights | How much of each domain is checked, how long pages have waited, domains with no curator, documents not yet extracted. Administrators also see searches that found nothing, counted by what was typed and never by who typed it |
+| Gaps | Questions the wiki could not answer. An administrator tracks a missed search from Insights and routes it to a domain; that domain's curators answer it (naming a page or writing a note) or dismiss it with a reason. Nothing becomes a gap by itself |
+| Large maps | Above about 1,500 pages the map is drawn on a WebGL canvas (Sigma) instead of SVG: same data and filters, no dragging of single nodes, a pale line instead of a dashed one for a relation nobody has confirmed. Add `?renderer=svg` or `?renderer=sigma` to the address to choose |
+| Agents (MCP) | `orpheus mcp` lets Claude Desktop, Claude Code or a script search and read the wiki, suggest a page, and report a page that is wrong. A suggested page arrives unconfirmed in its domain's queue and a report appears under Gaps; the agent cannot confirm, edit or delete anything. See [MCP](notes/mcp.md) |
 | Ontology | Propose fact types for a kind of document Orpheus doesn't know yet |
 | Registers | Reference lists (e.g. a companies register) used to match organisations |
 | Data | The raw tables, in Datasette |

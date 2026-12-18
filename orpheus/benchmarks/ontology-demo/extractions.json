@@ -1,0 +1,38 @@
+{
+  "SERVICES AGREEMENT": [
+    {"type": "Company", "excerpt": "Ardmore Digital Limited\n(company number 482991) of 12 Ushers Quay, Dublin 8",
+     "properties": {"name": "Ardmore Digital Limited", "registration_number": "482991", "address": "12 Ushers Quay, Dublin 8", "role": "supplier", "entity_kind": "company"}},
+    {"type": "Company", "excerpt": "Health Service Executive",
+     "properties": {"name": "Health Service Executive", "role": "buyer", "entity_kind": "public_body"}},
+    {"type": "Contract", "excerpt": "Reference: HSE/2023/0117",
+     "properties": {"name": "Services Agreement HSE/2023/0117", "reference": "HSE/2023/0117", "value_amount": 250000, "value_currency": "EUR", "end_date": "2025-03-31"}}
+  ],
+  "AMENDMENT No. 1": [
+    {"type": "Company", "excerpt": "Ardmore Digital Ltd",
+     "properties": {"name": "Ardmore Digital Ltd", "role": "supplier", "entity_kind": "company"}},
+    {"type": "Company", "excerpt": "Health Service Executive",
+     "properties": {"name": "Health Service Executive", "role": "buyer", "entity_kind": "public_body"}},
+    {"type": "Contract", "excerpt": "Relating to Services Agreement HSE/2023/0117",
+     "properties": {"name": "Services Agreement HSE/2023/0117", "reference": "HSE/2023/0117", "value_amount": 310000, "value_currency": "EUR", "end_date": "2026-03-31"}}
+  ],
+  "MUTUAL NON-DISCLOSURE AGREEMENT": [
+    {"type": "Company", "excerpt": "Ardmore Digital Ltd of\n14 Custom House Quay, Dublin 1",
+     "properties": {"name": "Ardmore Digital Ltd", "address": "14 Custom House Quay, Dublin 1", "entity_kind": "company"}},
+    {"type": "Company", "excerpt": "Kestrel Medical Group PLC (registered\nnumber KMG 77120) of Unit 4, Sandyford Business Park, Dublin 18",
+     "properties": {"name": "Kestrel Medical Group PLC", "registration_number": "KMG 77120", "address": "Unit 4, Sandyford Business Park, Dublin 18", "entity_kind": "company"}}
+  ],
+  "SUPPLY AGREEMENT": [
+    {"type": "Company", "excerpt": "Kestrel Medical Group PLC\n(registered number KMG 77120), the supplier",
+     "properties": {"name": "Kestrel Medical Group PLC", "registration_number": "KMG 77120", "role": "supplier", "entity_kind": "company"}},
+    {"type": "Company", "excerpt": "Health Service Executive,\nthe buyer",
+     "properties": {"name": "Health Service Executive", "role": "buyer", "entity_kind": "public_body"}},
+    {"type": "Contract", "excerpt": "Reference: HSE/2024/0455",
+     "properties": {"name": "Supply Agreement HSE/2024/0455", "reference": "HSE/2024/0455", "value_amount": 1200000, "value_currency": "EUR", "end_date": "2027-09-01"}}
+  ],
+  "SOFTWARE LICENCE": [
+    {"type": "Company", "excerpt": "Orchard Supplies Ltd\n(\"Orchard\") of 3 Mill Lane, Cork",
+     "properties": {"name": "Orchard Supplies Ltd", "address": "3 Mill Lane, Cork", "role": "supplier", "entity_kind": "company"}},
+    {"type": "Company", "excerpt": "Health Service Executive",
+     "properties": {"name": "Health Service Executive", "role": "buyer", "entity_kind": "public_body"}}
+  ]
+}

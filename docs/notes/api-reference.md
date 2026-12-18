@@ -86,9 +86,20 @@ uploads something the server cannot read.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| `GET` | `/documents` | actor | Only what this actor may see |
-| `POST` | `/documents` | actor | `201` new, `200` duplicate |
-| `GET` | `/documents/<id>` | view | Metadata plus review progress |
+| `POST` | `/pages/propose` | actor | `type_id`, `canonical_name`, `description`. Creates an **unconfirmed** page from a model; returns the existing page instead if one is visible |
+| `POST` | `/feedback` | actor | `entity_id`, `kind` (wrong, outdated, missing, unclear), `comment`. Anyone who can see the page |
+| `GET` | `/feedback` | actor | `status=open\|addressed\|dismissed`. Only on pages this actor curates |
+| `POST` | `/feedback/<id>/settle`, `/reopen` | curator | `status` addressed or dismissed; `note` required to dismiss |
+| `GET` | `/gaps` | actor | `status=open\|answered\|dismissed`. Only gaps this actor may act on; open ones add `now_finds` |
+| `POST` | `/gaps` | admin | `query_key` of a missed search. One gap per query |
+| `POST` | `/gaps/<id>/route` | gap | `domain_id`, or empty for unrouted |
+| `POST` | `/gaps/<id>/settle` | gap | `status` answered or dismissed; `note` (required to dismiss), optional `entity_id` |
+| `POST` | `/gaps/<id>/reopen` | gap | |
+| `GET` | `/insights` | actor | Page counts, per-domain backlog and extraction coverage over what this actor may see; `misses` for administrators only |
+| `POST` | `/search/miss` | actor | `q`. Re-runs the search for this actor and records it only if it found nothing |
+| `GET` | `/documents` | actor | Only what this actor may see. `folder=` narrows to one folder and the reply adds the `folders` directly below it, counted over visible documents |
+| `POST` | `/documents` | actor | `201` new, `200` duplicate. Optional `original_path` (a label, cleaned to plain segments) and `source_kind`; a duplicate records `source_recorded` |
+| `GET` | `/documents/<id>` | view | Metadata, review progress and `sources` (every place it was found) |
 | `GET` | `/documents/<id>/text` | view | Full text and per-page `text_source` |
 | `GET` | `/documents/<id>/original` | view | The file as uploaded; `?metadata=1` for its size and digest, `?download=1` to force a save |
 | `GET` | `/documents/<id>/instances` | view | `?type_id=`, `?include_rejected=` |
@@ -412,6 +423,29 @@ what staging is for. Promoting is administrator-only because reference data
 every later answer rests on means somebody takes responsibility for what it
 decides. See [the register](entities.md#a-register-when-the-documents-cannot-settle-it).
 
+### Domains
+
+Who decides on which pages: [Domains](domains.md). Anyone signed in may read; the
+writes are administrator or, where noted, a curator of that domain.
+
+| Method | Path | Who | Body / query |
+|---|---|---|---|
+| `GET` | `/domains` | actor | Domains with curators, types and counts; `types`; `mine` (unconfirmed pages in domains you curate); `people` only for someone who may add curators |
+| `POST` | `/domains` | **administrator** | `name`, `description` |
+| `POST` | `/domains/<id>/update` | administrator or curator | `name`, `description` |
+| `POST` | `/domains/<id>/retire` | **administrator** | `note` |
+| `POST` | `/domains/<id>/types` | **administrator** | `type_id` (moves it if it was elsewhere) |
+| `POST` | `/domains/types/<type_id>/remove` | **administrator** | |
+| `POST` | `/domains/<id>/curators` | administrator or curator | `actor_id` |
+| `POST` | `/domains/<id>/curators/<actor_id>/remove` | administrator or curator | A curator cannot remove the last one |
+| `POST` | `/entities/<id>/domain` | curator of where it is, and of where it goes | `domain_id`, or empty to follow its type |
+
+`GET /entities` takes `?domain_id=` (or `none`) and returns `domain_id` and
+`domain` on each row. `GET /entities/<id>` carries `curation`: the domain, its
+curators, and `can_curate` for the caller. Rename, describe, confirm, reject,
+merge (both pages) and the mention routes return 403 naming the curators when
+the page is stewarded and the caller is not one.
+
 ### The ontology itself
 
 For a corpus that has no bundle yet. See
@@ -422,6 +456,8 @@ For a corpus that has no bundle yet. See
 | `POST` | `/ontology/survey` | **administrator** | `engine`, `sample`, `min_support`, `document_ids`, `primary_type`, `chars_per_document`, `tier`, `cloud_opt_in` |
 | `GET` | `/ontology/candidates` | actor | `?status=proposed`, `?kind=…`, `?limit=` (25; `0` for all). Returns `n_total` |
 | `POST` | `/ontology/candidates/<id>/review` | **administrator** | `decision`, `accepted_as`, `note` |
+| `GET` | `/ontology/export` | actor | `?facts=1` adds reviewed pages and relations (only what the actor may read), `?base=`. Returns `content` as Turtle |
+| `POST` | `/ontology/import` | **administrator** | `content`, `format`, `bundle_id`, `bundle_version`, `name`, `primary_type`, `named`, `document_types`. Returns a draft bundle and `warnings`; registers nothing |
 | `POST` | `/ontology/draft` | **administrator** | `bundle_id`, `bundle_version`, `name`, `primary_type`, `document_types`, `document_scoped`, `sectors`, `jurisdictions` |
 
 Surveying and reviewing are administrator-only, and not because a survey is
@@ -456,6 +492,7 @@ never asked for one.
 | `GET` | `/graph/edges` | actor | `?link_type_id=`, `?reviewed_only=1` |
 | `GET` | `/graph/map` | **administrator**, or actor with `?entity_id=` | `?depth=2` (1–4), `?reviewed_only=1` |
 | `GET` | `/graph/entities/<entity_id>` | actor | `?depth=1` — one page and its neighbours |
+| `GET` | `/graph/find` | actor, filtered to pages they may see | `?q=`, `?limit=10` (≤50), `?type_id=`, `?rank=authority` (best-evidenced first, with an `authority` block per hit; see [Authority](authority.md)) |
 | `GET` | `/graph/paths` | actor | `?from=`, `?to=`, `?max_paths=5`, `?max_length=6` |
 | `GET` | `/graph/centrality` | **administrator** | `?sample=` to approximate betweenness |
 | `GET` | `/corroboration` | **administrator** | `?min_documents=2` |
@@ -504,7 +541,10 @@ and `/graph/centrality` adds **betweenness**. Without it, clustering falls back
 to label propagation and centrality returns degree alone, each saying so rather
 than substituting a number that would not mean the same thing.
 
-`/graph/paths` answers *how are these two connected*, and every chain names its
+`/graph/find` ranks pages by name: exact, prefix, every word, initials
+("HSE"), substring, then close spelling, over the canonical name and every
+name a mention was written under. Each hit says which tier matched and, when it
+is not the page's own name, which alias. `/graph/paths` answers *how are these two connected*, and every chain names its
 weakest hop:
 
 ```json
