@@ -35,6 +35,7 @@ from . import analysis, asof as asof_mod, audit as audit_mod, auth
 from . import bundle as bundle_mod, classify, concepts
 from . import entities as entities_mod
 from . import engines, extract as extract_mod, ingest as ingest_mod
+from . import llm as llm_mod
 from . import export_md
 from . import companion as companion_mod
 from . import corroboration as corroboration_mod
@@ -278,7 +279,7 @@ def get_bundle(store, **_):
 
 @route("GET", "/documents")
 def list_documents(store, actor, body, **_):
-    """The documents this actor may see, optionally within one folder.
+    """The documents this actor may see directly in one folder (the top by default).
 
     Folders are derived from where each file was found (`sources.py`) and are
     counted over what this actor may see, so a folder's name and size never
@@ -288,9 +289,11 @@ def list_documents(store, actor, body, **_):
     folder = sources_mod.clean_path(body.get("folder"))
     everything = auth.visible_documents(store, actor, limit=1_000_000)
     visible_ids = {d["document_id"] for d in everything}
-    inside = sources_mod.documents_in(store, folder, visible_ids)
+    inside = sources_mod.documents_directly_in(store, folder, visible_ids)
     return {"documents": [d for d in everything if d["document_id"] in inside][:limit],
             "n_documents": len(inside),
+            "n_all": len(visible_ids),
+            "tree": sources_mod.tree(store, visible_ids, folder),
             **sources_mod.folders(store, visible_ids, folder)}
 
 
@@ -453,7 +456,7 @@ def post_classify(store, document_id, actor, body, **_):
 @route("POST", r"/documents/(?P<document_id>[^/]+)/extract", permission="edit")
 def post_extract(store, document_id, actor, body, **_):
     _refuse_if_redacted(store, document_id)
-    return extract_mod.extract(store, document_id, tier=body.get("tier", "local"),
+    return extract_mod.extract(store, document_id, tier=llm_mod.default_tier(body.get("tier")),
                                actor_id=_actor_id(actor),
                                opt_in=bool(body.get("cloud_opt_in")),
                                deterministic=body.get("deterministic", True),
@@ -1162,10 +1165,13 @@ def post_read_passage(store, document_id, page_no, actor, body, **_):
     stop a viewer from reading with the companion at all.
     """
     _refuse_if_redacted(store, document_id)
+    engine = body.get("engine", companion_mod.DEFAULT_ENGINE)
+    tier = llm_mod.default_tier(body.get("tier"))
+    engine = _resolve_ai_engine(store, engine, tier)
     return companion_mod.read_passage(
         store, document_id, int(page_no), actor_id=_actor_id(actor),
-        engine=body.get("engine", companion_mod.DEFAULT_ENGINE),
-        tier=body.get("tier", "local"),
+        engine=engine,
+        tier=tier,
         opt_in=body.get("cloud_opt_in") in ("1", "true", "True", True),
         context_chars=_int(body, "context_chars",
                            companion_mod.DEFAULT_CONTEXT_CHARS))
@@ -1450,10 +1456,12 @@ def post_ontology_survey(store, actor, body, **_):
             "A survey reads across the whole corpus and proposes the shape of "
             "everything that will be stored in it, so it is an administrator "
             "decision.")
+    tier = llm_mod.default_tier(body.get("tier"))
     return ontology.survey(
-        store, engine=body.get("engine") or ontology.DEFAULT_ENGINE,
+        store, engine=(_resolve_ai_engine(store, body.get("engine"), tier)
+                       or ontology.DEFAULT_ENGINE),
         sample=_int(body, "sample", ontology.DEFAULT_SAMPLE),
-        actor_id=_actor_id(actor), tier=body.get("tier", "local"),
+        actor_id=_actor_id(actor), tier=tier,
         opt_in=bool(body.get("cloud_opt_in")),
         min_support=_int(body, "min_support", ontology.DEFAULT_MIN_SUPPORT),
         document_ids=body.get("document_ids") or None,
@@ -1544,7 +1552,7 @@ def post_ontology_draft(store, actor, body, **_):
     if not actor.get("is_admin"):
         raise PermissionDenied(
             "Drafting a bundle is an administrator decision.")
-    return ontology.draft_bundle(
+    result = ontology.draft_bundle(
         store, body.get("bundle_id") or "drafted-core",
         bundle_version=body.get("bundle_version") or "0.1.0",
         name=body.get("name"), description=body.get("description"),
@@ -1553,6 +1561,19 @@ def post_ontology_draft(store, actor, body, **_):
         document_scoped=body.get("document_scoped") or None,
         sectors=body.get("sectors") or None,
         jurisdictions=body.get("jurisdictions") or None)
+    if body.get("register"):
+        # A separate, explicit act: asked for by name and confirmed, never a
+        # side effect of drafting.
+        if body.get("confirm") not in (True, "1", "true", "on"):
+            raise ApiError(400, "Installing an ontology needs `confirm`.")
+        if result["problems"]:
+            raise ApiError(400, "This draft has problems, so it is not being "
+                                "installed: " + "; ".join(result["problems"]))
+        bundle_mod.register(store, result["bundle"], actor_id=_actor_id(actor),
+                            activate=True)
+        bundle_mod.apply_schema(store, result["bundle"])
+        result = {**result, "registered": True}
+    return result
 
 
 @route("GET", "/graph/map")
@@ -2135,11 +2156,60 @@ def _settings(store) -> dict:
     from . import engines
     return {
         "extraction_engine": store.setting("extraction_engine", "auto"),
+        "ai_enabled": "on" if llm_mod.ai_enabled(store) else "off",
         "cloud_ai_policy": store.setting("cloud_ai_policy", "disabled"),
         "chat_tools": store.setting("chat_tools", "essential"),
         "engines": engines.available_engines(),
         "cloud_policies": list(CLOUD_POLICIES),
+        "ai": ai_state(store),
     }
+
+
+def _resolve_ai_engine(store, engine: str | None, tier: str) -> str | None:
+    """`ai` means the model Settings has chosen; anything else passes through.
+
+    A remote model goes through the `llm` library, under the cloud gate; a local
+    one through the local backend. Refuses, with the reason, when AI is off or
+    nothing is chosen, so a page never silently falls back to something else.
+    """
+    if engine != "ai":
+        return engine
+    if not llm_mod.ai_enabled(store):
+        raise ApiError(400, "AI is off in Settings.")
+    if not llm_mod.chosen_model()["model_id"]:
+        raise ApiError(400, "No model is set for Orpheus. Choose one at /-/llm.")
+    return "llm" if tier == "cloud" else "chat"
+
+
+def ai_state(store) -> dict:
+    """What AI is set to do here, in one answer for the pages that ask.
+
+    `model` is the model chosen where models are managed, `where` is `local`
+    (runs on this machine), `cloud` (the provider receives page text) or None
+    when nothing is chosen. `needs_consent` is true when using it would send text
+    off the machine, which is when a person has to be told and has to agree.
+    """
+    chosen = llm_mod.chosen_model()
+    policy = store.setting("cloud_ai_policy", "disabled")
+    enabled = llm_mod.ai_enabled(store)
+    cloud = chosen["tier"] == "cloud"
+    routing = llm_mod.provider_routing(store) if cloud else None
+    chat = llm_mod.chosen_model("agent")
+    return {
+        "chat": {"model": chat["model_id"], "where": chat["tier"],
+                 "provider": chat["provider"]},
+        "model": chosen["model_id"], "where": chosen["tier"],
+        "provider": chosen["provider"], "routing": routing,
+        "policy": policy,
+        "allowed": (not cloud) or policy != "disabled",
+        "enabled": enabled,
+        "needs_consent": cloud and enabled,
+    }
+
+
+@route("GET", "/ai")
+def get_ai(store, actor, body, **_):
+    return ai_state(store)
 
 
 @route("GET", "/settings")
@@ -2158,6 +2228,10 @@ def post_settings(store, actor, body, **_):
         if engine != "auto" and engine not in engines.engine_names():
             raise ApiError(400, f"Unknown extraction engine {engine!r}.")
         new["extraction_engine"] = engine
+    if "ai_enabled" in body:
+        if body["ai_enabled"] not in ("on", "off"):
+            raise ApiError(400, "ai_enabled must be 'on' or 'off'.")
+        new["ai_enabled"] = body["ai_enabled"]
     if "cloud_ai_policy" in body:
         if body["cloud_ai_policy"] not in CLOUD_POLICIES:
             raise ApiError(400, f"Unknown cloud policy {body['cloud_ai_policy']!r}.")

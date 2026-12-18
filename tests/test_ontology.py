@@ -755,3 +755,25 @@ def _seed_candidates(store, n, status="proposed", kind="object_type"):
             "engine": "deterministic", "source": "ai_local",
             "created_at": "2026-01-01T00:00:00Z",
         })
+
+
+def test_installing_a_draft_from_the_api_is_a_separate_confirmed_step(corpus):
+    from orpheus.api import handle
+    from orpheus.auth import get_actor
+    admin = get_actor(corpus, "act_a")
+    _accept_all(corpus)
+    body = {"bundle_id": "proposals-core", "document_types": ["proposal", "other"]}
+    status, preview = handle(corpus, "POST", "/ontology/draft", body, actor=admin)
+    assert status == 200 and not preview.get("registered")
+    before = bundle_mod.active(corpus)
+    assert (before or {}).get("bundleId") != "proposals-core"
+    # Asking to install without confirming does nothing.
+    status, refused = handle(corpus, "POST", "/ontology/draft",
+                             {**body, "register": True}, actor=admin)
+    assert status == 400 and "confirm" in str(refused)
+    assert (bundle_mod.active(corpus) or {}).get("bundleId") != "proposals-core"
+    status, done = handle(corpus, "POST", "/ontology/draft",
+                          {**body, "register": True, "confirm": True}, actor=admin)
+    assert status == 200 and done["registered"]
+    assert bundle_mod.active(corpus)["bundleId"] == "proposals-core"
+    assert corpus.query("PRAGMA table_info(instances_Proposal)")

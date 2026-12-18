@@ -190,3 +190,47 @@ def documents_in(store: Store, folder: str, document_ids: set[str]) -> set[str]:
             (folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%",)):
         found.add(row["document_id"])
     return found & set(document_ids)
+
+
+def documents_directly_in(store: Store, folder: str, document_ids: set[str]) -> set[str]:
+    """Documents with a source in `folder` itself, not in a folder below it.
+
+    The listing uses this, so a folder shows its own files and the folders row
+    leads to the rest. At the top that includes a document with no recorded
+    path at all (an upload, or one from before folders existed).
+    """
+    folder = clean_path(folder)
+    found: set[str] = set()
+    has_source: set[str] = set()
+    for row in store.query("SELECT document_id, original_path FROM document_sources"):
+        has_source.add(row["document_id"])
+        if _folder_of(row["original_path"]) == folder:
+            found.add(row["document_id"])
+    if not folder:
+        found |= set(document_ids) - has_source
+    return found & set(document_ids)
+
+
+def tree(store: Store, document_ids: set[str], current: str = "") -> list[dict]:
+    """The folder tree for a sidebar, opened only along the path to `current`.
+
+    Each entry is `{name, path, depth, n_documents, current, open}`. Siblings of
+    every folder on the way down are listed, and nothing else, so the tree stays
+    short however large the archive is. Counts are over `document_ids`, like
+    `folders`.
+    """
+    current = clean_path(current)
+    parts = current.split("/") if current else []
+    on_path = {"/".join(parts[:i + 1]) for i in range(len(parts))}
+
+    def walk(parent: str, depth: int) -> list[dict]:
+        out = []
+        for child in folders(store, document_ids, parent)["folders"]:
+            opened = child["path"] in on_path
+            out.append({**child, "depth": depth, "open": opened,
+                        "current": child["path"] == current})
+            if opened:
+                out.extend(walk(child["path"], depth + 1))
+        return out
+
+    return walk("", 0)

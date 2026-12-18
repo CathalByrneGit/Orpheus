@@ -16,18 +16,24 @@
     {{ item('/-/orpheus/review/queue', 'Review', '/-/orpheus/review') }}
     {{ item('/-/orpheus/wiki', 'Wiki') }}
     {{ item('/-/orpheus/calendar', 'Calendar') }}
+    {{ item('/-/orpheus/ontology', 'Ontology') }}
     <details class="o-more">
       <summary>More</summary>
       <div>
-        {{ item('/-/orpheus/network', 'Network') }}
-        {{ item('/-/orpheus/map', 'Map') }}
-        {{ item('/-/orpheus/questions', 'Questions') }}
-        {{ item('/-/orpheus/lint', 'Lint') }}
-        {{ item('/-/orpheus/domains', 'Domains') }}
-        {{ item('/-/orpheus/insights', 'Insights') }}
-        {{ item('/-/orpheus/gaps', 'Gaps') }}
-        {{ item('/-/orpheus/ontology', 'Ontology') }}
-        {{ item('/-/orpheus/registers', 'Registers') }}
+        <div class="o-sub"><span tabindex="0">Explore</span><div>
+          {{ item('/-/orpheus/network', 'Network') }}
+          {{ item('/-/orpheus/map', 'Map') }}
+          {{ item('/-/orpheus/questions', 'Questions') }}
+        </div></div>
+        <div class="o-sub"><span tabindex="0">Quality</span><div>
+          {{ item('/-/orpheus/lint', 'Lint') }}
+          {{ item('/-/orpheus/insights', 'Insights') }}
+          {{ item('/-/orpheus/gaps', 'Gaps') }}
+        </div></div>
+        <div class="o-sub"><span tabindex="0">Structure</span><div>
+          {{ item('/-/orpheus/domains', 'Domains') }}
+          {{ item('/-/orpheus/registers', 'Registers') }}
+        </div></div>
         <a href="{{ urls.path('/-/') }}">Data (Datasette)</a>
       </div>
     </details>

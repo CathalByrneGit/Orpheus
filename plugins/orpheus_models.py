@@ -1,8 +1,14 @@
-"""Orpheus's local model is whichever one datasette-llm says.
+"""Which model Orpheus uses is whichever one datasette-llm says.
 
-Models are enabled at /-/llama-server and chosen per job at /-/llm. Both jobs
-here, reading documents and the chat, are held to llama-server models: no page
-text should leave because somebody had an API key in their environment.
+Local models are enabled at /-/llama-server and the model for each job is chosen
+at /-/llm. Both jobs, reading documents (`orpheus`) and the chat (`agent`), may
+use any model: a `llama-server/` one runs here, anything else is off-premise.
+An off-premise model is only usable once Settings allows sending text off the
+machine; reading also asks for consent on each document before a word is sent.
+
+The local path below never follows that choice to a remote model: it picks from
+the enabled llama-server models itself, so a call that is supposed to stay on
+this machine cannot be redirected by a setting.
 """
 
 from __future__ import annotations
@@ -65,7 +71,10 @@ class Backend:
     async def _ask(self, system, text):
         from datasette_llm import LLM
 
-        model = await LLM(self.datasette).model(purpose=PURPOSE)
+        local = self.model_id()
+        if local is None:
+            raise RuntimeError("No local model is enabled at /-/llama-server.")
+        model = await LLM(self.datasette).model(local, purpose=PURPOSE)
         response = await model.prompt(text, system=system, temperature=0,
                                       stream=False)
         return await response.text()
@@ -83,6 +92,46 @@ class Backend:
         except concurrent.futures.TimeoutError:
             future.cancel()
             raise
+
+
+def _setting(datasette, key: str, default: str) -> str:
+    from orpheus.store import connect
+
+    database = _database(datasette)
+    if database is None or not database.path:
+        return default
+    try:
+        store = connect(database.path, mode="read")
+    except Exception:
+        return default
+    try:
+        return store.setting(key, default)
+    finally:
+        store.close()
+
+
+def _offsite_allowed(datasette) -> bool:
+    from orpheus.store import connect
+
+    database = _database(datasette)
+    if database is None or not database.path:
+        return False
+    try:
+        store = connect(database.path, mode="read")
+    except Exception:
+        return False
+    try:
+        return store.setting("cloud_ai_policy", "disabled") != "disabled"
+    finally:
+        store.close()
+
+
+def chosen(datasette, purpose: str = PURPOSE) -> str | None:
+    """The model picked for a job at /-/llm, if one was picked."""
+    from datasette_llm.web_config import effective_config
+
+    config = effective_config(datasette)
+    return ((config.get("purposes") or {}).get(purpose) or {}).get("model") or None
 
 
 class SecretKeys:
@@ -118,6 +167,40 @@ class SecretKeys:
             return None
 
 
+SECRETS_TTL = 60.0
+
+
+def cache_secret_list(ttl: float = SECRETS_TTL):
+    """Stop datasette-secrets rebuilding its list of secret names on every lookup.
+
+    Each lookup of one key rebuilds the whole list by asking datasette-llm to
+    walk every installed model, about 10 ms with OpenRouter's few hundred. The
+    Manage LLMs page looks up a key per model, twice, so it took five seconds.
+    The list only changes when plugins or models are installed, which needs a
+    restart, so a minute of reuse loses nothing. Returns what to call to undo it.
+    """
+    import time
+    import datasette_secrets
+
+    original = datasette_secrets.get_secrets
+    if getattr(original, "_orpheus_cached", False):
+        return lambda: None
+    held: dict = {}
+
+    async def cached(datasette):
+        key = id(datasette)
+        found = held.get(key)
+        if found and time.monotonic() - found[0] < ttl:
+            return list(found[1])
+        value = await original(datasette)
+        held[key] = (time.monotonic(), list(value))
+        return value
+
+    cached._orpheus_cached = True
+    datasette_secrets.get_secrets = cached
+    return lambda: setattr(datasette_secrets, "get_secrets", original)
+
+
 @hookimpl
 def startup(datasette):
     async def inner():
@@ -131,10 +214,12 @@ def startup(datasette):
             pass
         else:
             orpheus_llm.set_key_provider(SecretKeys(datasette, loop))
+            cache_secret_list()
         try:
             import datasette_llm  # noqa: F401
         except ImportError:
             return
+        orpheus_llm.set_model_chooser(lambda purpose=PURPOSE: chosen(datasette, purpose))
         localmodel.install(database.path, Backend(datasette, loop))
 
     return inner
@@ -157,6 +242,13 @@ def llm_default_model(datasette, purpose):
 
 @hookimpl(optionalhook=True)
 def llm_filter_models(datasette, models, purpose):
+    """The chat sees local models only, until Settings allows off-premise ones."""
     if purpose not in PURPOSES or _database(datasette) is None:
+        return None
+    if _setting(datasette, "ai_enabled", "on") == "off":
+        return []                          # AI is off in Settings: no model for either job
+    if purpose != "agent":
+        return None
+    if _offsite_allowed(datasette):
         return None
     return [model for model in models if model.model_id.startswith(PREFIX)]

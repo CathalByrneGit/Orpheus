@@ -78,18 +78,24 @@ words inside documents you can see.
 
 ## Settings
 
-Administrators only. Enable a model at `/-/llama-server` and set **Settings →
-Extraction** to AI. With more than one enabled, choose which does what at
-`/-/llm`. llama.cpp starts on first use. For a server you run yourself, set
-`base_url` on `datasette-llama-server` in `datasette.yml`. AI on a local model
-needs Datasette; the command line extracts by rules.
+Administrators only. Settings → **AI models** picks the model for reading
+documents and for the chat (it saves to `/-/llm`, which lists every installed model
+and is slow with OpenRouter; use Settings instead). A `llama-server/` model (enable it at `/-/llama-server`; llama.cpp
+starts on first use) runs on this machine. Any other model is **off-premise**:
+its provider receives the document text. Settings shows which it is. For an
+off-premise model it asks whether text may leave the machine (off by default),
+and Add a document then shows a warning and a tick to send each document.
+Nothing is sent without both. With no model chosen, only rules run, and the
+command line extracts by rules or by environment variables. AI on a local model
+needs Datasette. For a server you run yourself, set `base_url` on
+`datasette-llama-server` in `datasette.yml`.
 
 ## Cloud model keys
 
 Keys for cloud models (OpenRouter, OpenAI and the rest of the `llm` plugins) are
 entered at `/-/secrets`, under the name `<PROVIDER>_API_KEY`, and are encrypted
 with the key in `secrets.key` beside `datasette.yml`. Orpheus's cloud extraction
-uses them, but only after the cloud policy and the per-document opt-in allow the
+uses them, but only after the Settings choice and the per-document tick allow the
 call. `ORPHEUS_CLOUD_API_KEY` in the environment overrides a stored key. The
 command line has no Datasette: it reads the environment or `llm keys set`.
 
@@ -102,7 +108,7 @@ to run while it is set. It is written on each audit row.
 ## Chat
 
 Install with `pip install -e '.[agent]'`. Once a local model is set in Settings,
-open a document, choose **Read page by page**, and ask about the page. The chat
+open a document, choose **Process page by page**, and ask about the page. The chat
 uses that same model. It can read, and it asks you before it records anything.
 
 **Chat** in the top bar is the general Datasette agent: ask questions across

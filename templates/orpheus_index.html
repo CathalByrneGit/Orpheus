@@ -1,70 +1,100 @@
 {% extends "orpheus_base.html" %}
 {% block title %}Documents{% endblock %}
 {% block content %}
-<h1>Documents</h1>
+<div class="o-head">
+  <h1>Documents</h1>
+  <details class="o-add">
+    <summary class="button primary">Add a document</summary>
+    <form action="{{ urls.path('/-/orpheus/upload') }}" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <label class="o-drop">
+        <input type="file" name="file" aria-label="Choose a document" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.tif,.tiff">
+        <span class="faint">PDF, Word, text or a scan</span>
+      </label>
+      {% if not ai.enabled %}
+      <p class="faint o-model">AI is off, so documents are read by rules only. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a></p>
+      {% elif ai.where == "cloud" %}
+      <div class="o-warn">
+        {% if ai.allowed %}
+        <p><b>Off-premise model.</b> Extracting sends this document's text to {{ ai.provider or "the model provider" }} ({{ ai.model }}){% if ai.routing and ai.routing.only %}, restricted to {{ ai.routing.only | join(", ") }}{% elif ai.routing %}, with provider routing set{% endif %}.</p>
+        <label class="o-check"><input type="checkbox" name="cloud_opt_in"> Send this document to extract</label>
+        {% else %}
+        <p><b>Off-premise model chosen, not allowed.</b> {{ ai.model }} would send text to {{ ai.provider or "its provider" }}. An administrator can allow it in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>; until then documents are added without extraction.</p>
+        {% endif %}
+      </div>
+      {% elif ai.where == "local" %}
+      <p class="faint o-model">Extracts on this machine with {{ ai.model }}.</p>
+      {% else %}
+      <p class="faint o-model">No model set: rules only. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
+      {% endif %}
+      <button type="submit" class="primary">{{ "Add and extract" if ai.enabled and ai.where == "local" else "Add" }}</button>
+      <details class="why">
+        <summary>Options</summary>
+        <label>Path on the server
+          <input type="text" name="path" placeholder="/srv/incoming/agreement.pdf"></label>
+        <label>Engine
+          <select name="engine">
+            <option value="auto">auto</option>
+            {% for name, installed in (capabilities.extraction_engines or {}).items() %}
+            <option value="{{ name }}"{% if not installed %} disabled{% endif %}>{{ name }}{% if not installed %} (not installed){% endif %}</option>
+            {% endfor %}
+          </select></label>
+        {% if capabilities %}
+        <p class="faint">Reads {% if capabilities.text_extraction.pdf_text %}PDF, {% endif %}docx and text{% if capabilities.text_extraction.ocr %}, plus scans{% else %}. No OCR configured{% endif %}.
+        Cloud policy: {{ capabilities.cloud.policy }}.
+        {% if capabilities.bundle %}Bundle: {{ capabilities.bundle.bundle_id }} v{{ capabilities.bundle.version }}.{% endif %}</p>
+        {% endif %}
+      </details>
+    </form>
+  </details>
+</div>
 
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-{% if folder or folders %}
-<p class="o-crumbs">
-  <a href="{{ urls.path('/-/orpheus') }}">All documents</a>
-  {% for crumb in breadcrumb %} / <a href="{{ urls.path('/-/orpheus') }}?folder={{ crumb.path|urlencode }}">{{ crumb.name }}</a>{% endfor %}
-</p>
-{% if folders %}
-<p class="o-folders">
-  {% for f in folders %}<a href="{{ urls.path('/-/orpheus') }}?folder={{ f.path|urlencode }}">{{ f.name }}/</a> <span class="faint">{{ f.n_documents }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
-</p>
-{% endif %}
+{% if n_proposed %}
+<div class="o-todo">
+  <span><b>{{ n_proposed }} ontology {{ "suggestion" if n_proposed == 1 else "suggestions" }} to review.</b> Settle what the documents are about before extracting more.</span>
+  <a class="button" href="{{ urls.path('/-/orpheus/ontology') }}">Review ontology</a>
+</div>
 {% endif %}
 
-{% if documents %}
-<table class="rows-and-columns">
-  <thead><tr><th>Document</th><th>Type</th><th>Review</th><th>Added</th></tr></thead>
-  <tbody>
-  {% for d in documents %}
-    <tr>
-      <td><a href="{{ urls.path('/-/orpheus/document/' + d.document_id) }}">{{ d.filename }}</a></td>
-      <td>{{ d.doc_type or "&mdash;" | safe }}</td>
-      <td>{{ d.review_status }}</td>
-      <td>{{ (d.date_added or "")[:10] }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">No documents yet. Add one below.</p>
-{% endif %}
+<div class="o-browse{% if not tree %} o-flat{% endif %}">
+  {% if tree %}
+  <nav class="o-tree" aria-label="Folders">
+    <a href="{{ urls.path('/-/orpheus') }}"{% if not folder %} aria-current="page"{% endif %}>All documents <span class="faint">{{ n_all }}</span></a>
+    {% for t in tree %}
+    <a href="{{ urls.path('/-/orpheus') }}?folder={{ t.path|urlencode }}" class="o-depth-{{ t.depth }}"{% if t.current %} aria-current="page"{% endif %}><span class="o-twist">{% if t.open %}&#9662;{% else %}&#9656;{% endif %}</span>{{ t.name }} <span class="faint">{{ t.n_documents }}</span></a>
+    {% endfor %}
+  </nav>
+  {% endif %}
 
-<h2>Add a document</h2>
-<form action="{{ urls.path('/-/orpheus/upload') }}" method="post" enctype="multipart/form-data">
-  <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
-  <p>
-    <input type="file" name="file" aria-label="Choose a document" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.tif,.tiff">
-    <button type="submit" class="primary">Add and extract</button>
-  </p>
-  <details class="why">
-    <summary>Options</summary>
-    <p><label>Or a path on the server<br>
-      <input type="text" name="path" style="width:28em" placeholder="/srv/incoming/agreement.pdf"></label></p>
-    <p><label>Extraction
-      <select name="tier">
-        <option value="local">local, nothing leaves this server</option>
-        <option value="cloud">cloud, sends text off-site</option>
-      </select></label></p>
-    <p><label>Engine
-      <select name="engine">
-        <option value="auto">auto</option>
-        {% for name, installed in (capabilities.extraction_engines or {}).items() %}
-        <option value="{{ name }}"{% if not installed %} disabled{% endif %}>{{ name }}{% if not installed %} (not installed){% endif %}</option>
-        {% endfor %}
-      </select></label></p>
-    <p><label><input type="checkbox" name="cloud_opt_in"> Allow cloud processing for this document</label></p>
-    {% if capabilities %}
-    <p>Reads {% if capabilities.text_extraction.pdf_text %}PDF, {% endif %}docx and text{% if capabilities.text_extraction.ocr %}, plus scans{% else %}. No OCR configured{% endif %}.
-    Cloud policy: {{ capabilities.cloud.policy }}.
-    {% if capabilities.bundle %}Bundle: {{ capabilities.bundle.bundle_id }} v{{ capabilities.bundle.version }}.{% endif %}</p>
+  <div class="o-files">
+    {% if breadcrumb %}
+    <p class="o-crumbs">
+      <a href="{{ urls.path('/-/orpheus') }}">All documents</a>
+      {% for crumb in breadcrumb %} / <a href="{{ urls.path('/-/orpheus') }}?folder={{ crumb.path|urlencode }}">{{ crumb.name }}</a>{% endfor %}
+    </p>
     {% endif %}
-  </details>
-</form>
+    {% if documents %}
+    <table class="rows-and-columns">
+      <thead><tr><th>Document</th><th>Type</th><th>Review</th><th>Added</th></tr></thead>
+      <tbody>
+      {% for d in documents %}
+        <tr>
+          <td><a href="{{ urls.path('/-/orpheus/document/' + d.document_id) }}">{{ d.filename }}</a></td>
+          <td>{{ d.doc_type or "&mdash;" | safe }}</td>
+          <td>{{ d.review_status }}</td>
+          <td>{{ (d.date_added or "")[:10] }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% elif folders %}
+    <p class="muted">No files here; pick a folder.</p>
+    {% else %}
+    <p class="muted">No documents yet. Use <b>Add a document</b>.</p>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

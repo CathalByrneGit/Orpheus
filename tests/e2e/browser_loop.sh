@@ -180,6 +180,12 @@ BODY="$("${CURL[@]}" -w '\n%{http_code}' "$ORIGINAL")"
 grep -q '"reason": "altered"' <<<"$BODY" || fail "the reason was not reported: $BODY"
 mv "$STORED.aside" "$STORED"
 
+say "the pages that read the AI settings render"
+for page in "" /settings /ontology "/read/$DOC"; do
+  STATUS="$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$BASE/-/orpheus${page}")"
+  [ "$STATUS" = "200" ] || fail "/-/orpheus${page} returned $STATUS, expected 200"
+done
+
 say "the calendar: what falls due, and what it cannot speak for"
 "${CURL[@]}" "$BASE/-/orpheus/calendar?within_days=3650" > "$WORK/calendar.html"
 grep -q "What falls due" "$WORK/calendar.html" || fail "the calendar page did not render"

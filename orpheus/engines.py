@@ -449,6 +449,11 @@ def llm_extract(*, store: Store, document: dict, bundle: dict, text: str,
 
 
 def _llm_model_id(store: Store | None, tier: str, config: dict) -> str:
+    # The model picked where models are managed wins; the setting and the
+    # environment are for a deployment that has no such page.
+    chosen = llm.chosen_model()
+    if tier == "cloud" and chosen["tier"] == "cloud":
+        return chosen["model_id"]
     if store is not None:
         configured = store.setting(f"{tier}_llm_model", None)
         if configured:

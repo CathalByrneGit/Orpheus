@@ -1,0 +1,12 @@
+/* The grouped app menu: sections side by side, headed. */
+.o-menu.nav-menu-inner { width: 40rem; max-width: 94vw; padding: .5rem .5rem .6rem; }
+.o-menu .o-menu-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .3rem .7rem .6rem; border-bottom: 1px solid rgba(255,255,255,.2); margin-bottom: .4rem; }
+.o-menu .o-menu-top small { opacity: .8; }
+.o-menu .o-menu-top .button-as-link { width: auto; padding: .2rem .5rem; }
+.o-menu .o-menu-groups { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem 1rem; padding: 0 .3rem; }
+.o-menu section { min-width: 0; padding-bottom: .4rem; }
+.o-menu h3 { margin: .5rem .4rem .15rem; font-size: .7rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #cfe3f2; opacity: .85; }
+.o-menu ul { margin: 0; padding: 0; list-style: none; }
+.o-menu section a { display: block; padding: .3rem .4rem; border-radius: 4px; }
+.o-menu .nav-menu-logout { border-top: 1px solid rgba(255,255,255,.2); margin-top: .3rem; padding: .3rem .7rem 0; }
+@media (max-width: 36rem) { .o-menu .o-menu-groups { grid-template-columns: 1fr; } }

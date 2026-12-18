@@ -1,0 +1,59 @@
+{# Datasette's app menu, grouped. Plugins add flat links; this sorts the ones it
+   knows into headed groups and leaves the rest under "More". #}
+{% set links = menu_links() %}
+{% set groups = [
+  ("Orpheus", ["Documents", "Review queue", "Calendar", "Wiki", "Ontology", "Registers"]),
+  ("Models", ["Local model server", "Manage LLMs", "Manage secrets", "Datasette Agent"]),
+  ("Access", ["Your profile", "Create API token", "Manage user groups"]),
+  ("Tools", ["Apps", "Papers", "Cron Tasks"]),
+] %}
+{% set known = [] %}
+{% for g in groups %}{% for name in g[1] %}{% if known.append(name) %}{% endif %}{% endfor %}{% endfor %}
+<details class="nav-menu" data-datasette-menu>
+  <summary aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu-panel"><svg aria-labelledby="nav-menu-svg-title" role="img"
+    fill="currentColor" stroke="currentColor" xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 16 16" width="16" height="16">
+      <title id="nav-menu-svg-title">Menu</title>
+      <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z"></path>
+  </svg></summary>
+  <div class="nav-menu-inner datasette-menu o-menu" id="app-menu-panel" role="menu" aria-label="App menu">
+    <div class="o-menu-top">
+      {% if actor %}<small>Signed in as {{ display_actor(actor) }}</small>{% endif %}
+      <button type="button" class="button-as-link" role="menuitem" data-navigation-search-open aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/">Jump to... <kbd class="keyboard-shortcut" aria-hidden="true" title="Keyboard shortcut: press / to open Jump to">/</kbd></button>
+    </div>
+    <div class="o-menu-groups">
+      {% for title, names in groups %}
+      {% set mine = links | selectattr("label", "in", names) | list %}
+      {% if mine %}
+      <section role="none">
+        <h3>{{ title }}</h3>
+        <ul role="none">
+          {% for name in names %}{% for link in mine if link.label == name %}
+          <li role="none"><a href="{{ link.href }}" role="menuitem">{{ link.label }}</a></li>
+          {% endfor %}{% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% endfor %}
+      {% set rest = links | rejectattr("label", "in", known) | list %}
+      {% if rest %}
+      <section role="none">
+        <h3>More</h3>
+        <ul role="none">
+          {% for link in rest %}<li role="none"><a href="{{ link.href }}" role="menuitem">{{ link.label }}</a></li>{% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+    </div>
+    {% if show_logout %}
+    <form class="nav-menu-logout" action="{{ urls.logout() }}" method="post">
+      <button class="button-as-link" role="menuitem">Log out</button>
+    </form>{% endif %}
+  </div>
+</details>
+{% if actor %}
+<div class="actor">
+  <strong>{{ display_actor(actor) }}</strong>
+</div>
+{% endif %}
+<style>{% include "orpheus_menu.css" %}</style>

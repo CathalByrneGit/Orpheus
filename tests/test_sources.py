@@ -183,9 +183,25 @@ def test_the_listing_filters_by_folder_and_returns_the_next_level(tree, call):
     store, ids = tree
     status, out = call("admin", "GET", "/documents", {"folder": "contracts/Legal"})
     assert status == 200
-    assert {d["document_id"] for d in out["documents"]} == {ids["a"], ids["b"]}
+    assert out["documents"] == []                      # its files are one level down
     assert {f["name"] for f in out["folders"]} == {"2023", "2024"}
-    assert out["n_documents"] == 2
+    status, out = call("admin", "GET", "/documents", {"folder": "contracts/Legal/2023"})
+    assert {d["document_id"] for d in out["documents"]} == {ids["a"]}
+    assert out["n_documents"] == 1
+
+
+def test_the_top_lists_only_loose_files_and_leads_to_the_folders(tree, call):
+    store, ids = tree
+    status, out = call("admin", "GET", "/documents", {})
+    assert [d["document_id"] for d in out["documents"]] == [ids["d"]]
+    assert [f["name"] for f in out["folders"]] == ["contracts"]
+
+
+def test_a_document_with_no_recorded_path_is_listed_at_the_top(tree, call):
+    store, ids = tree
+    store.execute("DELETE FROM document_sources WHERE document_id = ?", (ids["d"],))
+    status, out = call("admin", "GET", "/documents", {})
+    assert ids["d"] in {d["document_id"] for d in out["documents"]}
 
 
 def test_a_reader_is_only_told_about_folders_holding_documents_they_may_see(tree, call):
@@ -308,3 +324,17 @@ def test_ingesting_the_same_folder_again_records_nothing_new(env):
     second = sources.begin_ingest(store, "cli", "inbox", "act_a")
     _ingest(env, "a.txt", "again", ingest_id=second, original_path="inbox/a.txt")
     assert len(sources.sources_for(store, doc["document_id"])) == 1
+
+
+def test_the_tree_opens_only_along_the_current_path(tree, call):
+    store, ids = tree
+    status, out = call("admin", "GET", "/documents", {"folder": "contracts/Legal"})
+    shown = [(t["path"], t["depth"], t["open"], t["current"]) for t in out["tree"]]
+    assert shown == [("contracts", 0, True, False),
+                     ("contracts/Finance", 1, False, False),
+                     ("contracts/Legal", 1, True, True),
+                     ("contracts/Legal/2023", 2, False, False),
+                     ("contracts/Legal/2024", 2, False, False)]
+    assert out["n_all"] == 4
+    status, top = call("admin", "GET", "/documents", {})
+    assert [t["path"] for t in top["tree"]] == ["contracts"]

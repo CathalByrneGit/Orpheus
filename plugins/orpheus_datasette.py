@@ -413,14 +413,13 @@ async def read_page(datasette, request):
     decided = [s for s in page["suggestions"] if s["status"] != "offered"]
 
     _, capabilities = await _call(datasette, request, "GET", "/capabilities")
-    available = (capabilities or {}).get("extraction_engines") or {}
+    _, ai = await _call(datasette, request, "GET", "/ai")
     return await _render(datasette, request, "orpheus_read.html", {
+        "ai": ai or {},
         "document": document.get("document", document),
         "page": {**page, "suggestions": offered},
         "decided": decided,
         "progress": progress or {},
-        "engines": [name for name, ready in available.items()
-                    if ready and name != "deterministic"],
         # The chat panel is only offered where there is a chat to open. The
         # `agent` extra is optional and this page has to read the same without
         # it, so the template asks rather than assuming.
@@ -520,9 +519,10 @@ async def read_act(datasette, request):
 
     if action == "read":
         engine = form.get("engine") or "deterministic"
+        # The tier follows the model chosen in Settings; sending a page to an
+        # off-premise one needs this page's own tick, never an assumed one.
         body = {"engine": engine,
-                "tier": "cloud" if engine != "deterministic" else "local",
-                "cloud_opt_in": "1" if engine != "deterministic" else "0"}
+                "cloud_opt_in": "1" if form.get("cloud_opt_in") else "0"}
         if form.get("with_context"):
             body["context_chars"] = CONTEXT_CHARS
         status, result = await _call(
@@ -1236,6 +1236,7 @@ async def ontology_page(datasette, request):
         # half-made decision the drafter refuses.
         "has_types": any(c["kind"] == "object_type" for c in accepted),
         "showing": request.args.get("status") or "proposed",
+        "ai": (await _call(datasette, request, "GET", "/ai"))[1] or {},
         "is_admin": await _is_admin(datasette, request),
         "error": request.args.get("error"),
         "note": request.args.get("note"),
@@ -1293,6 +1294,8 @@ async def ontology_act(datasette, request):
                                      "/ontology/draft", {
                                          "bundle_id": form.get("bundle_id"),
                                          "name": form.get("name"),
+                                         "register": form.get("install") == "1",
+                                         "confirm": bool(form.get("confirm")),
                                          "document_types": [
                                              t.strip() for t in
                                              (form.get("document_types") or ""
@@ -1305,11 +1308,13 @@ async def ontology_act(datasette, request):
         # Drafted, never registered. Installing an ontology from a button is
         # the one place it could arrive in a store without anybody choosing it,
         # so the page says what it would be and the CLI installs it.
-        summary = (f"Drafted {result['bundle_id']}: "
+        summary = (f"{'Installed' if result.get('registered') else 'Drafted'} "
+                   f"{result['bundle_id']}: "
                    f"{', '.join(result['object_types'])} with "
                    f"{result['n_properties']} propert(ies) and "
-                   f"{len(result['links'])} link(s). Register it with "
-                   f"`orpheus ontology draft --register`.")
+                   f"{len(result['links'])} link(s)."
+                   + ("" if result.get("registered") else
+                      " Nothing is installed until you choose Install."))
         # Warnings, not problems: a type with no name is a legitimate thing to
         # want. It is also invisible until somebody looks at graph coverage
         # after the extraction has run, so it is said here.
@@ -1638,11 +1643,21 @@ async def index_page(datasette, request):
     _, documents = await _call(datasette, request, "GET", "/documents",
                                {"folder": folder} if folder else {})
     _, capabilities = await _call(datasette, request, "GET", "/capabilities")
+    _, ai = await _call(datasette, request, "GET", "/ai")
+    n_proposed = 0
+    if await _is_admin(datasette, request):
+        status, proposed = await _call(datasette, request, "GET",
+                                       "/ontology/candidates", {"limit": "1"})
+        n_proposed = (proposed or {}).get("n_total", 0) if status == 200 else 0
     return await _render(datasette, request, "orpheus_index.html", {
+        "ai": ai or {},
+        "n_proposed": n_proposed,
         "documents": (documents or {}).get("documents", []),
         "folders": (documents or {}).get("folders", []),
         "breadcrumb": (documents or {}).get("breadcrumb", []),
         "folder": (documents or {}).get("parent", ""),
+        "tree": (documents or {}).get("tree", []),
+        "n_all": (documents or {}).get("n_all", 0),
         "capabilities": capabilities,
         "error": request.args.get("error"),
         "uploaded": request.args.get("uploaded"),
@@ -1672,8 +1687,10 @@ async def settings_page(datasette, request):
     typed = None
     if request.method == "POST":
         form = await request.post_vars()
+        # Only what the page sent: the cloud choice is not shown for a local model.
         typed = {key: form.get(key) or "" for key in
-                 ("extraction_engine", "cloud_ai_policy", "chat_tools")}
+                 ("cloud_ai_policy", "chat_tools") if key in form}
+        typed["ai_enabled"] = "on" if form.get("use_ai") else "off"
         status, result = await _call(datasette, request, "POST", "/settings", typed)
         if status == 200:
             return _redirect(datasette, "/-/orpheus/settings", note="Saved.")
@@ -1713,9 +1730,11 @@ async def upload(datasette, request):
         uploaded = None
 
     path = (form.get("path") or "").strip()
-    tier = form.get("tier") or "local"
     engine = form.get("engine") or "auto"
     cloud_opt_in = form.get("cloud_opt_in") == "on"
+    _, ai = await _call(datasette, request, "GET", "/ai")
+    # Off-premise: nothing is sent unless this document was explicitly ticked.
+    hold_back = bool(ai and ai.get("needs_consent") and not cloud_opt_in)
     has_file = uploaded is not None and getattr(uploaded, "filename", "")
 
     if not has_file and not path:
@@ -1775,9 +1794,14 @@ async def upload(datasette, request):
         await _call(datasette, request, "POST",
                     f"/documents/{document_id}/classify", {"tier": "local"})
 
+        if hold_back:
+            return _redirect(datasette, target, uploaded="1",
+                             note=f"Added, not extracted. Extracting sends its text to "
+                                  f"{ai.get('provider') or 'the model provider'}; "
+                                  "tick the box when adding to do that.")
         status, extracted = await _call(
             datasette, request, "POST", f"/documents/{document_id}/extract",
-            {"tier": tier, "engine": engine, "cloud_opt_in": cloud_opt_in})
+            {"engine": engine, "cloud_opt_in": cloud_opt_in})
         if status != 200:
             return _redirect(datasette, target,
                              error="Ingested, but extraction failed: "

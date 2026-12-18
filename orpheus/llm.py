@@ -261,6 +261,60 @@ def set_key_provider(fn):
     return previous
 
 
+# Which model Orpheus is told to use, from the host that manages models.
+#
+# Datasette has a page where an administrator picks the model for each job
+# (`/-/llm`). The host installs `fn() -> model id | None` here so that page is
+# the one place the choice is made. A choice names a model and nothing else:
+# whether it may be called is still `assert_cloud_allowed`'s decision.
+_model_chooser = None
+LOCAL_MODEL_PREFIXES = ("llama-server/",)
+
+
+def set_model_chooser(fn):
+    """Install `fn(purpose="orpheus") -> str | None`. Returns the previous one."""
+    global _model_chooser
+    previous, _model_chooser = _model_chooser, fn
+    return previous
+
+
+def is_local_model(model_id: str | None) -> bool:
+    return bool(model_id) and model_id.startswith(LOCAL_MODEL_PREFIXES)
+
+
+def chosen_model(purpose: str = "orpheus") -> dict:
+    """The model the host says to use, and whether it runs on this machine.
+
+    `tier` is `local` for a model served from here, `cloud` for any other (its
+    provider receives the text), and None when nothing has been chosen -- the
+    caller then keeps its own default. Never raises: a host that cannot answer
+    reads as "no choice".
+    """
+    model_id = None
+    if _model_chooser is not None:
+        try:
+            model_id = (_model_chooser() if purpose == "orpheus"
+                        else _model_chooser(purpose))
+        except Exception:
+            model_id = None
+    if not model_id:
+        return {"model_id": None, "tier": None, "provider": None}
+    if is_local_model(model_id):
+        return {"model_id": model_id, "tier": "local", "provider": "llama-server"}
+    return {"model_id": model_id, "tier": "cloud",
+            "provider": model_id.split("/", 1)[0] if "/" in model_id else None}
+
+
+def ai_enabled(store: Store | None) -> bool:
+    """Whether Settings has AI on. On unless an administrator turned it off."""
+    return store is None or store.setting("ai_enabled", "on") != "off"
+
+
+def default_tier(explicit: str | None = None) -> str:
+    """The tier a request runs at: what it asked for, else what was chosen, else local."""
+    return explicit or chosen_model()["tier"] or "local"
+
+
 def provider_key(provider: str | None) -> str | None:
     """The stored key for a provider (`openrouter` -> `OPENROUTER_API_KEY`).
 
@@ -336,6 +390,9 @@ def model_config(store: Store | None, tier: str) -> dict:
     config["model_id"] = os.environ.get(
         f"ORPHEUS_{tier.upper()}_MODEL",
         setting(f"{tier}_model", config["model_id"]))
+    chosen = chosen_model()
+    if tier == "cloud" and chosen["tier"] == "cloud":
+        config["model_id"] = chosen["model_id"]
     if tier == "local":
         config["model_url"] = os.environ.get(
             "ORPHEUS_OLLAMA_HOST",
@@ -353,7 +410,10 @@ def model_config(store: Store | None, tier: str) -> dict:
         # row, so it has to follow the key that was actually used rather than
         # stay at the default. An audit saying `gemini` for a call that went to
         # OpenRouter is a wrong answer to "where did this document's text go".
-        config["provider"] = setting("cloud_provider", _provider_for(config))
+        config["provider"] = setting(
+            "cloud_provider",
+            chosen["provider"] if chosen["tier"] == "cloud" and chosen["provider"]
+            else _provider_for(config))
         # An explicit ORPHEUS_CLOUD_API_KEY is a deliberate override; anything
         # else yields to the key stored for this provider.
         if not os.environ.get("ORPHEUS_CLOUD_API_KEY"):

@@ -8,24 +8,37 @@
 <form class="o-settings" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
 
-  <label for="s-engine">Extraction</label>
-  <select id="s-engine" name="extraction_engine">
-    <option value="auto"{% if settings.extraction_engine == "auto" %} selected{% endif %}>Auto</option>
-    {% for name, installed in settings.engines.items() %}
-    <option value="{{ name }}"{% if settings.extraction_engine == name %} selected{% endif %}{% if not installed %} disabled{% endif %}>
-      {{ "AI" if name == "chat" else "Rules" if name == "deterministic" else name }}{% if not installed %} (not installed){% endif %}</option>
-    {% endfor %}
-  </select>
+  <fieldset class="o-ai">
+    <legend>AI</legend>
+    <label class="o-useai"><input type="checkbox" id="s-useai" name="use_ai"{% if settings.ai_enabled != "off" %} checked{% endif %}> Use AI to read documents and answer in chat</label>
+    <div class="o-ai-body">
+    {% set ai = settings.ai %}
+    <p>Choose the models at <a href="{{ urls.path('/-/llm') }}">Manage LLMs</a>: choose one for <code>orpheus</code> (reading documents) and one for <code>agent</code> (chat). Each can be local or off-premise.</p>
+    {% macro line(label, m) %}
+    <p class="o-modelrow"><span>{{ label }}</span>
+      {% if m.model %}<b>{{ m.model }}</b> <span class="o-tag {{ 'o-tag-cloud' if m.where == 'cloud' else 'o-tag-local' }}">{{ "Off-premise" if m.where == "cloud" else "Local" }}</span>
+      {% else %}<span class="faint">not set</span>{% endif %}</p>
+    {% endmacro %}
+    {{ line("Reading documents", ai) }}
+    {{ line("Chat", ai.chat) }}
 
-  <small>Models: <a href="{{ urls.path('/-/llama-server') }}">install and enable</a>, <a href="{{ urls.path('/-/llm') }}">choose per job</a>.</small>
-
-  <label for="s-cloud">Cloud models</label>
-  <select id="s-cloud" name="cloud_ai_policy">
-    {% set names = {"disabled": "Off", "per_user": "Allowed, opt in per document", "org_allow": "Allowed for the organisation, opt in per document"} %}
-    {% for policy in settings.cloud_policies %}
-    <option value="{{ policy }}"{% if settings.cloud_ai_policy == policy %} selected{% endif %}>{{ names.get(policy, policy) }}</option>
-    {% endfor %}
-  </select>
+    {% if ai.where == "cloud" or ai.chat.where == "cloud" %}
+    <div class="o-warn">
+      <p><b>An off-premise model receives the text it reads.</b>
+        {% if ai.where == "cloud" %}Reading sends each document to {{ ai.provider or "its provider" }}{% if ai.routing and ai.routing.only %}, restricted to {{ ai.routing.only | join(", ") }}{% endif %}, once you confirm it.{% endif %}
+        {% if ai.chat.where == "cloud" %}Chat sends what it reads to {{ ai.chat.provider or "its provider" }}.{% endif %}
+        Keys are under <a href="{{ urls.path('/-/secrets') }}">Manage secrets</a>.</p>
+      <label for="s-cloud">Allow sending text off this machine</label>
+      <select id="s-cloud" name="cloud_ai_policy">
+        {% set names = {"disabled": "No", "per_user": "Yes, confirmed on each document", "org_allow": "Yes, for the organisation, confirmed on each document"} %}
+        {% for policy in settings.cloud_policies %}
+        <option value="{{ policy }}"{% if settings.cloud_ai_policy == policy %} selected{% endif %}>{{ names.get(policy, policy) }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    </div>
+  </fieldset>
 
   <label for="s-tools">Chat tools</label>
   <select id="s-tools" name="chat_tools">

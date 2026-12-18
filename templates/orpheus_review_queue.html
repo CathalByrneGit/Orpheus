@@ -67,6 +67,7 @@
 (function () {
   "use strict";
   var cards = JSON.parse(document.getElementById("rq-cards").textContent);
+  var DOCUMENTS_URL = {{ urls.path("/-/orpheus")|tojson }};
   var root = document.getElementById("rq-root");
   var cardEl = document.getElementById("rq-card");
   var positionEl = document.getElementById("rq-position");
@@ -102,6 +103,14 @@
     positionEl.textContent = "";
     renderTally();
     cardEl.innerHTML = "";
+    if (!cards.length) {
+      cardEl.appendChild(text("p", "Nothing to review."));
+      cardEl.appendChild(text("p", "Facts appear here once a document has been extracted."));
+      var docs = document.createElement("a");
+      docs.href = DOCUMENTS_URL; docs.textContent = "Go to documents";
+      cardEl.appendChild(docs);
+      return;
+    }
     cardEl.appendChild(text("p", "That is the batch."));
     var reviewed = tally.confirmed + tally.amended + tally.rejected;
     cardEl.appendChild(text("p",

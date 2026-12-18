@@ -29,7 +29,7 @@
     {% elif document.original %}
     <span class="warn">The original is not available: {{ document.original.message }}</span>
     {% endif %}
-    <a href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}">Read page by page</a>
+    <a href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}" title="Go through the pages one at a time, with suggestions for each">Process page by page</a>
     {% if document.permissions and document.permissions.delete %}
     <a class="bad" href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/redact') }}">Redact</a>
     {% endif %}
@@ -57,6 +57,24 @@
   <p class="message-error">The {{ run.tier }} extraction failed: {{ run.error }}</p>
   {% endif %}
 {% endfor %}
+
+{% if not document.redacted_at and review %}
+{% set queue = urls.path('/-/orpheus/review/queue') + '?document_id=' + document.document_id %}
+{% if review.unconfirmed %}
+<div class="o-todo">
+  <span><b>{{ review.unconfirmed }} {{ "fact needs" if review.unconfirmed == 1 else "facts need" }} review.</b>
+    {% if review.confirmed or review.amended or review.rejected %}{{ review.confirmed + review.amended + review.rejected }} done.{% endif %}</span>
+  <a class="button primary" href="{{ queue }}">Review now</a>
+</div>
+{% elif instances %}
+<p class="o-done">All {{ instances|length }} facts reviewed.</p>
+{% else %}
+<div class="o-todo">
+  <span><b>Nothing extracted yet.</b> Process the document to propose facts for review.</span>
+  <a class="button primary" href="{{ urls.path('/-/orpheus/read/' + document.document_id) }}">Process page by page</a>
+</div>
+{% endif %}
+{% endif %}
 
 {% if not document.redacted_at %}
 <div class="o-split">

@@ -489,15 +489,24 @@ class _Served:
         return object()
 
 
-@pytest.mark.parametrize("purpose", ["agent", "orpheus"])
-def test_only_local_models_are_offered(purpose):
+def test_the_chat_sees_only_local_models_until_off_premise_is_allowed(monkeypatch):
     from types import SimpleNamespace
     models = [SimpleNamespace(model_id=i) for i in
               ("gpt-5", "llama-server/gemma", "llama-server/qwen")]
     plugin = _models_plugin()
-    kept = plugin.llm_filter_models(_Served(), models, purpose)
+    monkeypatch.setattr(plugin, "_setting", lambda ds, key, default: "on")
+    monkeypatch.setattr(plugin, "_offsite_allowed", lambda ds: False)
+    kept = plugin.llm_filter_models(_Served(), models, "agent")
     assert [m.model_id for m in kept] == ["llama-server/gemma", "llama-server/qwen"]
+    monkeypatch.setattr(plugin, "_offsite_allowed", lambda ds: True)
+    assert plugin.llm_filter_models(_Served(), models, "agent") is None
+    # Reading documents is not filtered here; the cloud gate decides.
+    assert plugin.llm_filter_models(_Served(), models, "orpheus") is None
     assert plugin.llm_filter_models(_Served(), models, "enrichments") is None
+    # AI off in Settings: neither job is offered anything.
+    monkeypatch.setattr(plugin, "_setting", lambda ds, key, default: "off")
+    assert plugin.llm_filter_models(_Served(), models, "agent") == []
+    assert plugin.llm_filter_models(_Served(), models, "orpheus") == []
 
 
 @pytest.mark.parametrize("config, expected", [
@@ -538,3 +547,44 @@ def test_a_stranger_gets_no_ranking_for_a_page_they_cannot_see(paged):
     result = call(agent.find_entity, served, who=STRANGER, query="Ardmore")
     assert result["pages"] == []
     _says_nothing_private(result, asked=["Ardmore"])
+
+
+@pytest.mark.parametrize("config, expected", [
+    ({}, None),
+    ({"default_model": "gpt-5"}, None),          # a global default is not a choice for this job
+    ({"purposes": {"orpheus": {"model": "openrouter/x/y"}}}, "openrouter/x/y"),
+    ({"purposes": {"agent": {"model": "gpt-5"}}}, None),
+])
+def test_only_a_choice_for_the_orpheus_job_counts(monkeypatch, config, expected):
+    web_config = pytest.importorskip("datasette_llm.web_config")
+    plugin = _models_plugin()
+    monkeypatch.setattr(web_config, "effective_config", lambda _: config)
+    assert plugin.chosen(_Served()) == expected
+
+
+
+def test_the_secret_list_is_built_once_not_per_lookup():
+    import asyncio
+    datasette_secrets = pytest.importorskip("datasette_secrets")
+    plugin = _models_plugin()
+    calls = []
+    real = datasette_secrets.get_secrets
+
+    async def slow(datasette):
+        calls.append(1)
+        return ["a"]
+
+    datasette_secrets.get_secrets = slow
+    undo = plugin.cache_secret_list(ttl=60)
+    try:
+        async def run():
+            return [await datasette_secrets.get_secrets(first) for _ in range(50)]
+
+        first, second = object(), object()
+        results = asyncio.run(run())
+        assert len(calls) == 1 and all(r == ["a"] for r in results)
+        asyncio.run(datasette_secrets.get_secrets(second))       # another instance is separate
+        assert len(calls) == 2
+    finally:
+        undo()
+        datasette_secrets.get_secrets = real

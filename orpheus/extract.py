@@ -489,6 +489,11 @@ def extract(store: Store, document_id: str, tier: str = "local",
                                               source_for_tier(tier), actor_id)
 
     bundle = active_bundle(store)
+    # "Use AI" off in Settings: rules only, whatever was asked for. Nothing is
+    # sent anywhere, so there is no cloud decision to make either.
+    use_model = llm.ai_enabled(store)
+    if not use_model:
+        tier = "local"
     if tier == "cloud":
         llm.assert_cloud_allowed(store, opt_in=opt_in, actor_id=actor_id)
 
@@ -524,11 +529,12 @@ def extract(store: Store, document_id: str, tier: str = "local",
         # pipeline guaranteed to work offline only ever survives when the part
         # that isn't also worked.
         try:
-            population = populate(store, document_id, bundle=bundle, tier=tier,
-                                  opt_in=opt_in, actor_id=actor_id,
-                                  engine_name=engine_name)
-            written = persist_population(store, document_id, bundle, population,
-                                         source, actor_id)
+            if use_model:
+                population = populate(store, document_id, bundle=bundle, tier=tier,
+                                      opt_in=opt_in, actor_id=actor_id,
+                                      engine_name=engine_name)
+                written = persist_population(store, document_id, bundle, population,
+                                             source, actor_id)
         except BaseException as exc:  # noqa: BLE001
             # BaseException, not Exception: a native extraction backend can
             # abort through the interpreter (a Rust panic surfaces as

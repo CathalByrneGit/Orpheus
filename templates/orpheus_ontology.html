@@ -32,9 +32,10 @@
     <p style="margin:.3em 0">
       <label>Read with
         <select name="engine">
-          <option value="deterministic">patterns only &mdash; instant, local, sends nothing</option>
-          <option value="anthropic">a model</option>
-          <option value="chat">a model (OpenAI-compatible endpoint)</option>
+          <option value="deterministic">Patterns only &mdash; instant, nothing sent</option>
+          {% if ai.enabled and ai.model %}
+          <option value="ai" selected>{{ ai.model }} &mdash; {{ "runs here" if ai.where == "local" else "off-premise" }}</option>
+          {% endif %}
         </select>
       </label>
       <label style="margin-left:1em">documents
@@ -43,12 +44,14 @@
         <input type="number" name="min_support" value="2" min="1" style="width:4em">
         document(s)</label>
     </p>
-    <p class="muted" style="margin:.3em 0">
-      <label><input type="checkbox" name="cloud_opt_in" value="1">
-        send these documents to a cloud model</label>
-      <input type="hidden" name="tier" value="cloud">
-      &mdash; only a model tier uses it; the pattern pass sends nothing.
-    </p>
+    {% if ai.enabled and ai.model and ai.where == "cloud" %}
+    <div class="o-warn"><p><b>Off-premise model.</b> A survey sends the sampled documents' text to {{ ai.provider or "the provider" }}.</p>
+      {% if ai.allowed %}<label><input type="checkbox" name="cloud_opt_in" value="1"> Send them</label>
+      {% else %}<p>Not allowed yet: an administrator turns it on in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>.</p>{% endif %}
+    </div>
+    {% elif not (ai.enabled and ai.model) %}
+    <p class="muted">No model is set, so only patterns can be used. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
+    {% endif %}
     <p style="margin:.4em 0 0"><button type="submit">Survey</button></p>
   </form>
 </details>
@@ -173,9 +176,8 @@
   <strong>None of them is an object type</strong>, so there is nothing for the
   accepted properties to be properties of &mdash; accept a type first.
   {% endif %}
-  Drafting returns the bundle and does <em>not</em> install it: registering an
-  ontology is a deliberate act, and a button that did both would be the one
-  place an ontology arrived without anybody choosing it.
+  Preview shows what it would contain and installs nothing. Installing is a
+  separate step that needs its box ticked.
 </p>
 <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
@@ -189,7 +191,11 @@
       <input type="text" name="document_types" value="other" style="width:24em"
              placeholder="comma separated"></label>
   </p>
-  <p><button type="submit" {% if not has_types %}disabled{% endif %}>Draft it</button></p>
+  <p><button type="submit" {% if not has_types %}disabled{% endif %}>Preview</button></p>
+  <p class="o-warn"><label><input type="checkbox" name="confirm" value="1">
+    Install this ontology. It becomes the active one, and extraction from now on
+    follows it. Earlier results keep the ontology they were made with.</label><br>
+    <button type="submit" name="install" value="1" class="primary" {% if not has_types %}disabled{% endif %}>Install it</button></p>
 </form>
 {% endif %}
 {% endblock %}
