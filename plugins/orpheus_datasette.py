@@ -263,6 +263,7 @@ def register_routes():
         (r"^/-/orpheus/settings$", settings_page),
         (r"^/-/orpheus/ref/(?P<ref>[^/]+)$", ref_permalink),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)/redact$", redact_act),
+        (r"^/-/orpheus/document/(?P<document_id>[^/]+)/scan/(?P<page_no>\d+)$", scan_page),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)$", document_page),
         (r"^/-/orpheus/review/queue$", review_queue_page),
         (r"^/-/orpheus/review$", review),
@@ -1809,12 +1810,39 @@ async def document_page(datasette, request):
 
     return await _render(datasette, request, "orpheus_document.html", {
         "pages": text["pages"] if text_status == 200 else [],
+        # Pages that were read from an image, so a fact on one can be shown on it.
+        "scanned": sorted(p["page_no"] for p in (text["pages"] if text_status == 200 else [])
+                          if p.get("text_source") == "ocr" and p.get("image_path")),
         "document": document,
         "review": document.get("review", {}),
         "instances": (instances or {}).get("instances", []),
         "error": request.args.get("error"),
         "note": request.args.get("note"),
         "uploaded": request.args.get("uploaded"),
+    })
+
+
+async def scan_page(datasette, request):
+    """One scanned page with a quotation drawn on it.
+
+    The image and the boxes both come from the API, so the same visibility rules
+    apply as everywhere else; this only lays them out.
+    """
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    document_id = request.url_vars["document_id"]
+    page_no = request.url_vars["page_no"]
+    excerpt = request.args.get("excerpt") or ""
+    status, boxes = await _call(datasette, request, "GET",
+                                f"/documents/{document_id}/pages/{page_no}/boxes",
+                                {"excerpt": excerpt} if excerpt else None)
+    if status != 200:
+        return _redirect(datasette, f"/-/orpheus/document/{document_id}",
+                         error=boxes["error"]["message"])
+    return await _render(datasette, request, "orpheus_scan.html", {
+        "document_id": document_id, "page_no": int(page_no), "boxes": boxes,
+        "excerpt": excerpt,
+        "image": f"/-/orpheus/api/documents/{document_id}/pages/{page_no}/scan",
     })
 
 

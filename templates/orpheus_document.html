@@ -105,6 +105,9 @@
           <a href="{{ urls.path('/-/orpheus/api/documents/' + document.document_id + '/original') }}#page={{ i.page_no }}"
              target="_blank" rel="noopener">See page {{ i.page_no }} in the original</a>
           {% endif %}
+          {% if i.page_no and i.page_no in scanned %}
+          <a href="{{ urls.path('/-/orpheus/document/' + document.document_id + '/scan/' + i.page_no|string) }}?excerpt={{ i.excerpt|urlencode }}">See it on the scan</a>
+          {% endif %}
           {% endif %}
           <div class="o-fields">
           {% for key, value in p.items() %}

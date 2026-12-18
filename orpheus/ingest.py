@@ -12,6 +12,7 @@ every corpus statistic computed over it.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 from pathlib import Path
@@ -196,6 +197,7 @@ def ingest(store: Store, path: str | Path, actor_id: str | None = None,
                 "text_source": page["text_source"],
                 "image_path": page["image_path"],
                 "char_count": page["char_count"],
+                "layout_json": page.get("layout_json"),
             })
         record_edit(store, "documents", document_id, document_id, "ingest",
                     new={"filename": filename, "file_hash": file_hash},
@@ -234,9 +236,16 @@ def _apply_ocr(pages: list[dict], page_numbers: list[int], stored: Path,
             page["text_source"] = "needs_ocr"
             continue
         try:
-            text = provider(image) or ""
+            result = provider(image) or ""
         except Exception:
-            text = ""
+            result = ""
+        # A provider that knows where each line was returns the geometry too.
+        layout = None
+        if isinstance(result, dict):
+            text, layout = result.get("text") or "", result.get("layout")
+        else:
+            text = result
+        page["layout_json"] = json.dumps(layout, separators=(",", ":")) if layout else None
         page["text"] = text
         page["char_count"] = len(text)
         page["text_source"] = "ocr" if text.strip() else "needs_ocr"
@@ -510,6 +519,131 @@ def document_pages(store: Store, document_id: str) -> list[dict]:
         "FROM document_pages WHERE document_id = ? ORDER BY page_no",
         (document_id,),
     )
+
+
+def read_pending_pages(store: Store, document_id: str, actor_id: str | None = None) -> dict:
+    """OCR the pages of a document that were stored without text.
+
+    For a document ingested before an OCR engine was available: its image-only
+    pages are `needs_ocr`, and this reads them now. Pages that already have text
+    are untouched. The document needs extracting again afterwards, since nothing
+    was extracted from pages that had no text.
+    """
+    store.assert_writable()
+    located = original(store, document_id)
+    stored = located["path"]
+    root = stored.parent.parent.parent             # <root>/documents/<xx>/<hash>
+    kind = textract.detect_kind(located["filename"])
+    rows = store.query(
+        "SELECT page_no, text_source FROM document_pages WHERE document_id = ? "
+        "AND text_source IN ('needs_ocr', 'pending_ocr') ORDER BY page_no",
+        (document_id,))
+    page_numbers = [r["page_no"] for r in rows]
+    if not page_numbers:
+        return {"document_id": document_id, "read": [], "still_unread": []}
+    if textract.ocr_provider() is None:
+        raise OrpheusError("No OCR engine is available. `orpheus ocr setup` installs "
+                           "Pleias-OCR; `orpheus ocr status` says what is missing.")
+    pages = [{"page_no": n, "text": "", "text_source": "pending_ocr", "image_path": None}
+             for n in range(1, max(page_numbers) + 1)]
+    _apply_ocr(pages, page_numbers, stored, kind, root, document_id)
+
+    read, unread = [], []
+    with store.transaction():
+        for n in page_numbers:
+            page = pages[n - 1]
+            if page["text_source"] != "ocr":
+                unread.append(n)
+                continue
+            store.execute(
+                "UPDATE document_pages SET text = ?, text_source = 'ocr', image_path = ?, "
+                "char_count = ?, layout_json = ? WHERE document_id = ? AND page_no = ?",
+                (page["text"], page["image_path"], page["char_count"],
+                 page.get("layout_json"), document_id, n))
+            read.append(n)
+        sources = {r["text_source"] for r in store.query(
+            "SELECT text_source FROM document_pages WHERE document_id = ?", (document_id,))}
+        store.execute("UPDATE documents SET text_source = ? WHERE document_id = ?",
+                      (sources.pop() if len(sources) == 1 else "mixed", document_id))
+        if read:
+            record_edit(store, "documents", document_id, document_id, "ocr",
+                        new={"pages": read}, actor_id=actor_id)
+    return {"document_id": document_id, "read": read, "still_unread": unread}
+
+
+def page_scan(store: Store, document_id: str, page_no: int) -> dict:
+    """The image a page was OCR'd from, located and checked.
+
+    The path is a value in a database, so it is trusted only where Orpheus puts
+    such files: `<root>/pages/<document_id>/<name>.png`. Anything else is
+    refused rather than read, for the reason `original()` gives.
+    """
+    document = get_document(store, document_id)
+    if document is None:
+        raise NotFound(f"No document {document_id!r}.")
+    if document["redacted_at"]:
+        raise OriginalUnavailable(
+            f"Document {document_id!r} was redacted; its page images were destroyed.",
+            reason="redacted")
+    row = store.one("SELECT image_path FROM document_pages WHERE document_id = ? "
+                    "AND page_no = ?", (document_id, page_no))
+    if row is None:
+        raise NotFound(f"Document {document_id!r} has no page {page_no}.")
+    recorded = row["image_path"]
+    if not recorded:
+        raise NotFound(f"Page {page_no} of {document_id!r} has no scan; it was read "
+                       "from the file's text.")
+    path = Path(recorded).resolve()
+    # An uploaded image is its own scan: its page "image" is the stored original.
+    is_original = path == original(store, document_id, verify=False)["path"]
+    in_pages = (path.suffix.lower() == ".png" and path.parent.name == document_id
+                and path.parent.parent.name == "pages")
+    if not (is_original or in_pages):
+        raise OriginalUnavailable(
+            f"The scan of page {page_no} is recorded at a path no page image "
+            f"belongs at: {recorded}.", reason="misfiled")
+    if not path.is_file():
+        raise OriginalUnavailable(
+            f"The scan of page {page_no} is recorded at {recorded}, and there is "
+            "nothing there.", reason="missing")
+    media = textract.mime_for(textract.detect_kind(path.name), path.name)
+    return {"path": path, "filename": f"{document_id}-page-{page_no}{path.suffix}",
+            "media_type": (media.replace("image/jpg", "image/jpeg") if media.startswith("image/") else "image/png"), "byte_size": path.stat().st_size,
+            "file_hash": hash_file(path)}
+
+
+def page_boxes(store: Store, document_id: str, page_no: int,
+               excerpt: str | None = None) -> dict:
+    """Where a quotation sits on the scan of its page.
+
+    The quotation is located in the page's text by the same alignment extraction
+    used, then mapped to the lines that overlap it. An excerpt that cannot be
+    found yields no boxes and says so: the scan is still worth showing, and
+    pretending to have located something would be worse than not.
+    """
+    from . import ocr_pleias
+    from .align import align
+
+    page_scan(store, document_id, page_no)            # refusals and redaction
+    row = store.one("SELECT text, layout_json FROM document_pages "
+                    "WHERE document_id = ? AND page_no = ?", (document_id, page_no))
+    layout = None
+    if row["layout_json"]:
+        try:
+            layout = json.loads(row["layout_json"])
+        except ValueError:
+            layout = None
+    out = {"page_no": page_no, "has_layout": layout is not None, "found": False,
+           "boxes": [], "width": (layout or {}).get("width", 1000),
+           "height": (layout or {}).get("height", 1000)}
+    if layout is None or not excerpt:
+        return out
+    start, end, status = align(row["text"] or "", excerpt)
+    if start is None:
+        return out
+    out["boxes"] = ocr_pleias.boxes_for(layout, start, end)
+    out["found"] = bool(out["boxes"])
+    return out
 
 
 def document_text(store: Store, document_id: str, with_markers: bool = True) -> str:

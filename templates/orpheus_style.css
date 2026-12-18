@@ -134,3 +134,7 @@ body.orph {
 /* Knowledge gaps */
 .orph .o-gap { padding: .6rem 0; border-top: 1px solid var(--o-rule); }
 .orph .o-gap p { margin: .25rem 0; }
+
+.o-scan { position: relative; display: inline-block; max-width: 100%; border: 1px solid var(--o-line, #ddd); }
+.o-scan img { display: block; max-width: 100%; height: auto; }
+.o-scan .o-box { position: absolute; background: rgba(255, 228, 92, .45); outline: 2px solid var(--o-marker); pointer-events: none; }

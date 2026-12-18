@@ -61,6 +61,7 @@ out would have made the wiki misleading rather than merely incomplete:
 |---|---|
 | [Domains](domains.md) | Who decides on which pages, and what a curator can and cannot change |
 | [MCP](mcp.md) | Connecting an agent: what it can do, how it authenticates, why it is not a second writer |
+| [Scanned pages](ocr.md) | Pleias-OCR: setup, what is stored, seeing a fact on the scan, limits |
 | [Ontology eval](ontology-eval.md) | `orpheus eval`: the same questions with and without the wiki, what it measures and what it cannot |
 | [Authority](authority.md) | How the agent's lookups are ranked, and why it is levels with reasons and not a score |
 | [Gaps](gaps.md) | Turning a search that found nothing into a task for the right curator |

@@ -13,6 +13,16 @@ import pytest
 from orpheus.store import connect
 
 
+@pytest.fixture(autouse=True)
+def _no_real_ocr_model(monkeypatch, tmp_path_factory):
+    """A machine that has Pleias-OCR downloaded must not change what a test sees.
+
+    Tests that want an OCR engine install one with `set_ocr_provider`; the rest
+    expect an image-only page to be recorded as needing OCR.
+    """
+    monkeypatch.setenv("ORPHEUS_PLEIAS_DIR", str(tmp_path_factory.getbasetemp() / "no-pleias"))
+
+
 @pytest.fixture
 def store(tmp_path):
     s = connect(tmp_path / "orpheus.sqlite")

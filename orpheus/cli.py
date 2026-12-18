@@ -203,6 +203,31 @@ def _eval_table(r: dict) -> str:
     return "\n".join(lines)
 
 
+def cmd_ocr(args) -> int:
+    """Pleias-OCR for scanned pages: `setup` downloads it, `status` says whether
+    it can run, `run DOCUMENT_ID` reads the pages of a document that were stored
+    without text (ingested before an OCR engine was there)."""
+    from . import ingest, ocr_pleias
+
+    if args.action == "setup":
+        emit(ocr_pleias.setup(), args.json)
+        return 0
+    if args.action == "status":
+        from . import textract
+        emit({**ocr_pleias.status(), "in_use": textract.capabilities()["ocr_backend"]},
+             args.json)
+        return 0
+    if not args.document_id:
+        raise OrpheusError("`ocr run` needs a document id.")
+    store = open_store(args, mode="write")
+    try:
+        result = ingest.read_pending_pages(store, args.document_id, actor_id=args.actor_id)
+    finally:
+        store.close()
+    emit(result, args.json)
+    return 0
+
+
 def cmd_token(args) -> int:
     store = open_store(args)
     try:
@@ -1896,6 +1921,11 @@ def build_parser() -> argparse.ArgumentParser:
     actor.add_argument("name")
     actor.add_argument("--email")
     actor.add_argument("--admin", action="store_true")
+
+    ocr = add("ocr", cmd_ocr, "set up and run Pleias-OCR on scanned pages")
+    ocr.add_argument("action", choices=("setup", "status", "run"))
+    ocr.add_argument("document_id", nargs="?")
+    ocr.add_argument("--actor-id")
 
     evaluate = add("eval", cmd_eval, "compare answers' evidence with and without the wiki")
     evaluate.add_argument("--demo", action="store_true",

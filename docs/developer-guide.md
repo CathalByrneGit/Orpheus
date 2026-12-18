@@ -307,6 +307,7 @@ orpheus/
 │   ├── domains.py           # who decides on which pages (stewardship)
 │   ├── mcp_server.py        # MCP tools over the HTTP API; the SDK is an optional extra
 │   ├── feedback.py          # notes on pages, from agents, for their curators
+│   ├── ocr_pleias.py        # scanned pages: Pleias-OCR, and where each line was
 │   ├── ontology_eval.py     # `orpheus eval`: with-and-without-the-wiki retrieval comparison
 │   ├── authority.py         # how far a page can be trusted; ranks what the agent reads first
 │   ├── gaps.py              # searches that found nothing, tracked and routed to curators

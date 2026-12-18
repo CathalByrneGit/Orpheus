@@ -423,6 +423,24 @@ def get_original(store, document_id, body, **_):
                     file_hash=located["file_hash"])
 
 
+@route("GET", r"/documents/(?P<document_id>[^/]+)/pages/(?P<page_no>\d+)/scan",
+       permission="view")
+def get_page_scan(store, document_id, page_no, **_):
+    """The image a scanned page was read from, for checking the reading."""
+    located = ingest_mod.page_scan(store, document_id, int(page_no))
+    return FileBody(path=located["path"], filename=located["filename"],
+                    media_type=located["media_type"],
+                    byte_size=located["byte_size"], file_hash=located["file_hash"])
+
+
+@route("GET", r"/documents/(?P<document_id>[^/]+)/pages/(?P<page_no>\d+)/boxes",
+       permission="view")
+def get_page_boxes(store, document_id, page_no, body, **_):
+    """Where a quotation sits on that scan: boxes on a 0-1000 grid."""
+    return ingest_mod.page_boxes(store, document_id, int(page_no),
+                                 body.get("excerpt") or None)
+
+
 @route("POST", r"/documents/(?P<document_id>[^/]+)/classify", permission="edit")
 def post_classify(store, document_id, actor, body, **_):
     _refuse_if_redacted(store, document_id)

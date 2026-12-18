@@ -14,6 +14,7 @@ rather than passed off as an empty page.
 from __future__ import annotations
 
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +28,9 @@ from .utils import OrpheusError
 # A page yielding less than this is treated as image-only and sent to OCR.
 OCR_CHAR_THRESHOLD = 40
 
-_ocr_provider: Callable[[str], str] | None = None
+# A provider takes a page image and returns its text, or a dict
+# `{"text": ..., "layout": ...}` when it also knows where each line was.
+_ocr_provider: Callable[[str], str | dict] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -62,6 +65,7 @@ def capabilities() -> dict:
         "ocr": ocr_provider() is not None,
         "ocr_backend": (
             "custom" if _ocr_provider is not None
+            else "pleias-ocr" if _prefer_pleias()
             else "pytesseract" if _have_module("pytesseract")
             else "tesseract-cli" if _have("tesseract")
             else None
@@ -69,7 +73,7 @@ def capabilities() -> dict:
     }
 
 
-def set_ocr_provider(fn: Callable[[str], str] | None) -> Callable[[str], str] | None:
+def set_ocr_provider(fn: Callable[[str], str | dict] | None) -> Callable[[str], str | dict] | None:
     """Register the OCR provider. Returns the previous one."""
     global _ocr_provider
     if fn is not None and not callable(fn):
@@ -78,10 +82,28 @@ def set_ocr_provider(fn: Callable[[str], str] | None) -> Callable[[str], str] | 
     return previous
 
 
-def ocr_provider() -> Callable[[str], str] | None:
+def _prefer_pleias() -> bool:
+    """Pleias-OCR when it is installed and has not been switched off.
+
+    It is tried first because it reads tables and layout and keeps where each
+    line was; Tesseract stays as the fallback for a machine without it.
+    `ORPHEUS_OCR_ENGINE=tesseract` skips it, `pleias` insists on it.
+    """
+    choice = os.environ.get("ORPHEUS_OCR_ENGINE", "auto").lower()
+    if choice == "tesseract":
+        return False
+    from . import ocr_pleias
+    return ocr_pleias.ready()
+
+
+def ocr_provider() -> Callable[[str], str | dict] | None:
     """The active provider, falling back to whatever is installed."""
     if _ocr_provider is not None:
         return _ocr_provider
+
+    if _prefer_pleias():
+        from . import ocr_pleias
+        return ocr_pleias.provider()
 
     if _have_module("pytesseract") and _have_module("PIL"):
         def _pytesseract(image_path: str) -> str:

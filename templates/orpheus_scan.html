@@ -1,0 +1,22 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Page {{ page_no }}, scanned{% endblock %}
+{% block content %}
+<p class="o-crumbs"><a href="{{ urls.path('/-/orpheus/document/' + document_id) }}">&larr; Back to the document</a></p>
+<h1>Page {{ page_no }}</h1>
+{% if excerpt %}
+  {% if boxes.found %}
+  <p class="o-quote"><mark>{{ excerpt }}</mark></p>
+  {% elif boxes.has_layout %}
+  <p class="warn">Could not find that quotation on this page.</p>
+  {% else %}
+  <p class="faint">No line positions were kept for this page, so nothing is outlined.</p>
+  {% endif %}
+{% endif %}
+<div class="o-scan">
+  <img src="{{ urls.path(image) }}" alt="Scan of page {{ page_no }}">
+  {# Position and size are the data, so they are the one inline style here. #}
+  {% for b in boxes.boxes %}
+  <span class="o-box" style="left:{{ b[0] / boxes.width * 100 }}%;top:{{ b[1] / boxes.height * 100 }}%;width:{{ (b[2] - b[0]) / boxes.width * 100 }}%;height:{{ (b[3] - b[1]) / boxes.height * 100 }}%"></span>
+  {% endfor %}
+</div>
+{% endblock %}

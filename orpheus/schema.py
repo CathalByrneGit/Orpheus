@@ -1143,6 +1143,17 @@ MIGRATIONS: list[dict] = [
             "ON page_feedback (entity_id, status)",
         ],
     },
+    {
+        "version": 22,
+        "name": "page_layout",
+        # Where each line of an OCR'd page was on the scan, as JSON keyed by
+        # offsets into `text`, so a quoted fact can be drawn on the image.
+        # Null for a page read from a text layer, which has no geometry.
+        # Removed with the page by redaction (the row itself is deleted).
+        "statements": [
+            "ALTER TABLE document_pages ADD COLUMN layout_json TEXT",
+        ],
+    },
 ]
 
 

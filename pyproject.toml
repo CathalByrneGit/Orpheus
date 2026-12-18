@@ -94,7 +94,10 @@ schema = ["sqlite-utils>=3.36"]
 # draft bundle. Writing Turtle needs nothing: only the parser is third-party.
 rdf = ["rdflib>=7"]
 pdf = ["pdfminer.six"]
-ocr = ["pytesseract", "pillow"]
+# Pleias-OCR: a small CPU model that reads tables and keeps where each line was.
+# `orpheus ocr setup` downloads it. Tesseract remains as the fallback.
+ocr = ["onnxruntime", "numpy", "opencv-python-headless", "pillow", "huggingface-hub"]
+tesseract = ["pytesseract", "pillow"]
 dev = ["pytest>=7", "datasette>=1.0a32", "httpx", "pyyaml", "jsonschema",
        "langextract>=1.6", "llm>=0.20", "llm-echo", "sqlite-utils>=3.36",
        "rapidfuzz>=3", "networkx>=3", "rdflib>=7", "mcp>=2", "datasette-cron>=0.0.1a2",
