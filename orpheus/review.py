@@ -649,18 +649,44 @@ def _suggestion_cards(store: Store, bundle: dict | None, allowed: set[str] | Non
         " ORDER BY document_id, page_no, IFNULL(char_start, 0)", params)
     cards: list[dict] = []
     n_offered = n_hidden = 0
+    links = {l["id"] for l in (bundle or {}).get("links", []) or []}
     for row in rows:
         if allowed is not None and row["document_id"] not in allowed:
             continue
-        if row["type_id"] not in managed:
+        props = from_json(row["properties_json"]) or {}
+        is_link = bool(props.get("_link"))
+        if (row["type_id"] not in links) if is_link else (row["type_id"] not in managed):
             n_hidden += 1
+            continue
+        if is_link:
+            n_offered += 1
+            if len(cards) >= limit:
+                continue
+            if row["document_id"] not in filenames:
+                filenames[row["document_id"]] = store.scalar(
+                    "SELECT filename FROM documents WHERE document_id = ?",
+                    (row["document_id"],)) or row["document_id"]
+            cards.append({
+                "kind": "suggestion", "suggestion_id": row["suggestion_id"],
+                "instance_id": row["suggestion_id"], "document_id": row["document_id"],
+                "filename": filenames[row["document_id"]], "type_id": "link",
+                "headline": f"{props['from_name']} ({props['from_type']}) \u2014{row['type_id']}\u2192 "
+                            f"{props['to_name']} ({props['to_type']})",
+                "confidence": row["confidence"], "confidence_label": "suggested link",
+                "source": row["source"],
+                "reason": f"Suggested by {row['engine']}. Both ends have to be recorded first.",
+                "status": "offered", "page_no": row["page_no"], "excerpt": row["excerpt"],
+                "alignment": row["alignment"], "values": {}, "amendable": [],
+            })
             continue
         n_offered += 1
         if len(cards) >= limit:
             continue
         obj = managed[row["type_id"]]
+        hidden = bundle_mod.machine_columns(
+            bundle, row["type_id"], from_json(row["properties_json"]) or {})
         amendable = [p for p in bundle_mod.property_ids(obj)
-                     if p not in RESERVED_PROPS and p not in DERIVED_PROPS]
+                     if p not in RESERVED_PROPS and p not in DERIVED_PROPS and p not in hidden]
         values = {p: None for p in amendable}
         values.update({k: v for k, v in (from_json(row["properties_json"]) or {}).items()
                        if k in values})
@@ -727,8 +753,9 @@ def _card(store: Store, entry: dict, bundle: dict | None,
 
     obj = (bundle_mod.object_type(bundle, location["type_id"])
            if bundle else None)
+    hidden = bundle_mod.machine_columns(bundle, location["type_id"])
     amendable = ([p for p in bundle_mod.property_ids(obj)
-                  if p not in RESERVED_PROPS and p not in DERIVED_PROPS]
+                  if p not in RESERVED_PROPS and p not in DERIVED_PROPS and p not in hidden]
                  if obj else [])
 
     return {

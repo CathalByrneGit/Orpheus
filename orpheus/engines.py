@@ -120,7 +120,8 @@ def _extractable_types(bundle: dict) -> list[tuple[str, list[dict]]]:
 
     out = []
     for obj in bundle_mod.managed_object_types(bundle):
-        props = [p for p in obj.get("properties", []) if p["id"] not in withheld]
+        hidden = withheld | bundle_mod.machine_columns(bundle, obj["id"])
+        props = [p for p in obj.get("properties", []) if p["id"] not in hidden]
         if props:
             out.append((obj["id"], props))
     return out

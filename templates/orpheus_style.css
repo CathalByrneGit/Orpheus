@@ -275,3 +275,5 @@ button:disabled { opacity: .75; cursor: progress; }
 .o-field { display: flex; flex-direction: column; gap: .2rem; }
 .o-field > span { font-size: .8rem; color: #667; }
 .o-field.o-grow { flex: 1 1 14rem; }
+.o-addbar { display: flex; gap: .5rem; align-items: flex-start; }
+.o-addbar > .button { padding: .45rem .9rem; font-weight: 600; }

@@ -2048,6 +2048,20 @@ def post_item_rename(store, actor, body, **_):
                             allowed=_docs_for(store, actor, "edit"), note=body.get("note"))
 
 
+@route("GET", "/items/links")
+def get_item_links(store, actor, body, **_):
+    return {"links": items_mod.links_for(store, body.get("type_id") or "")}
+
+
+@route("POST", "/items/link")
+def post_item_link(store, actor, body, **_):
+    return items_mod.link_by_hand(
+        store, body.get("type_id") or "", body.get("key") or "", body.get("link_id") or "",
+        body.get("other_type") or "", body.get("other_key") or "",
+        body.get("outgoing") in (True, "1", "true", 1), _actor_id(actor),
+        allowed=_docs_for(store, actor, "edit"))
+
+
 @route("POST", "/items/remove")
 def post_item_remove(store, actor, body, **_):
     return items_mod.remove(store, body.get("type_id") or "", body.get("key") or "",

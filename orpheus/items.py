@@ -244,3 +244,61 @@ def make_page(store: Store, type_id: str, key: str, actor_id: str,
             linked += 1
     return {"entity_id": page_id, "name": label, "created": created,
             "mentions_linked": linked, "n_mentions": len(rows)}
+
+
+def links_for(store: Store, type_id: str) -> list[dict]:
+    """The links a person may draw from or to an item of this type, as options."""
+    bundle = bundle_mod.active(store)
+    out = []
+    for link in (bundle or {}).get("links", []) or []:
+        if link.get("from") == type_id:
+            out.append({"link_id": link["id"], "outgoing": True, "other_type": link["to"],
+                        "label": f"{link['id']} \u2192 {link['to']}"})
+        if link.get("to") == type_id:
+            out.append({"link_id": link["id"], "outgoing": False, "other_type": link["from"],
+                        "label": f"{link['id']} \u2190 {link['from']}"})
+    return out
+
+
+def link_by_hand(store: Store, type_id: str, key: str, link_id: str, other_type: str,
+                 other_key: str, outgoing: bool, actor_id: str,
+                 allowed: set[str] | None = None) -> dict:
+    """Connect two recorded items with a link the ontology has.
+
+    Items are many mentions, and a link joins two mentions, so this picks the
+    pair read from the same document when there is one, else the first of each.
+    Recorded as a person's say-so, with the quotation of the mention it hangs on.
+    """
+    from .utils import new_id, now
+    from .audit import record_edit
+    store.assert_writable()
+    match = next((o for o in links_for(store, type_id)
+                  if o["link_id"] == link_id and o["outgoing"] == bool(outgoing)
+                  and o["other_type"] == other_type), None)
+    if match is None:
+        raise OrpheusError(f"The ontology has no link {link_id!r} between {type_id} and {other_type}.")
+    mine = mentions(store, type_id, key, allowed)
+    theirs = mentions(store, other_type, other_key, allowed)
+    if not mine or not theirs:
+        raise OrpheusError("One of those items was not found, or is not in a document you may edit.")
+    pair = next(((a, b) for a in mine for b in theirs if a["document_id"] == b["document_id"]),
+                (mine[0], theirs[0]))
+    a, b = pair if outgoing else (pair[1], pair[0])
+    existing = store.one(
+        "SELECT edge_id FROM edges WHERE from_instance_id = ? AND to_instance_id = ? "
+        "AND link_type_id = ? AND status != 'rejected'",
+        (a["instance_id"], b["instance_id"], link_id))
+    if existing:
+        return {"edge_id": existing["edge_id"], "created": False}
+    edge_id = new_id("edge")
+    document_id = a["document_id"] if a["document_id"] == b["document_id"] else None
+    with store.transaction():
+        store.insert("edges", {
+            "edge_id": edge_id, "from_instance_id": a["instance_id"], "to_instance_id": b["instance_id"],
+            "link_type_id": link_id, "document_id": document_id,
+            "evidence": (a["excerpt"] or b["excerpt"] or "linked by hand"), "source": "human",
+            "confidence": 1.0, "status": "confirmed", "created_at": now()})
+        record_edit(store, "edges", edge_id, document_id, "extract",
+                    new={"link_type_id": link_id, "from": a["instance_id"], "to": b["instance_id"]},
+                    actor_id=actor_id, note="linked by hand from Items")
+    return {"edge_id": edge_id, "created": True}

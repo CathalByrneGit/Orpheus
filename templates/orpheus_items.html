@@ -69,6 +69,21 @@
       <button name="action" value="rename">Rename</button>
       <button name="action" value="remove" title="Removes every mention; they stay in the history">Remove all</button>
     </form>
+    {% if link_options %}
+    <form method="post" action="{{ urls.path('/-/orpheus/items/act') }}" class="o-edit o-link">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="action" value="link">
+      <input type="hidden" name="type_id" value="{{ it.type_id }}">
+      <input type="hidden" name="key" value="{{ it.key }}">
+      <input type="hidden" name="back" value="{{ back }}">
+      <span>Link {{ it.name }}</span>
+      <select name="option">{% for o in link_options %}<option value="{{ o.link_id }}|{{ 'out' if o.outgoing else 'in' }}|{{ o.other_type }}">{{ o.label }}</option>{% endfor %}</select>
+      <input type="text" name="other" list="o-other-names" placeholder="the other item" autocomplete="off">
+      <datalist id="o-other-names">{% for t, names in name_lists.items() %}{% for n, k in names %}<option value="{{ n }}">{{ t }}</option>{% endfor %}{% endfor %}</datalist>
+      <input type="hidden" name="other_choices" value="{{ choices_json }}">
+      <button type="submit">Link</button>
+    </form>
+    {% endif %}
     <details class="why"><summary>Rename to a name that is already listed?</summary>
       <p>The two become one item, since items are grouped by name.</p></details>
     {% endif %}

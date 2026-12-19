@@ -1192,40 +1192,16 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
             continue
         from_obj, to_obj = objects[row["type_id"]], objects[row["to_type_id"]]
         link_id = row["accepted_as"] or row["property_id"]
-        display = {"name": row["display_name"] or row["property_id"],
-                   "description": row["description"] or ""}
-        if row["cardinality"] == "one":
-            # Each `from` has a single `to` (an email's sender): the key lives on
-            # the `from` side and points at the other one's instance_id. Named
-            # after the link, so two links to the same type do not collide.
-            key = property_id_for(link_id) + "_instance_id"
-            if not any(p["id"] == key for p in from_obj["properties"]):
-                from_obj["properties"].append({
-                    "id": key, "type": "string", "nullable": True,
-                    "display": {"name": f"{link_id}", "description":
-                                f"The {to_obj['id']} this {from_obj['id']} {link_id}."},
-                    "source": {"column": key}})
-            links.append({"id": link_id, "from": from_obj["id"], "to": to_obj["id"],
-                          "display": display, "cardinality": "many-to-one",
-                          "join": {"fromKeys": [key], "toKeys": ["instance_id"]}})
-            continue
-        # A link needs a column to join on, and no survey proposes one: the
-        # documents say a condition belongs to an application, not that the
-        # condition row carries the application's key. So the foreign key is
-        # added here, named after the type it points at, exactly as the
-        # hand-written bundles name theirs. (One `from` has several `to`.)
-        key = property_id_for(from_obj["id"]) + "_instance_id"
-        if not any(p["id"] == key for p in to_obj["properties"]):
-            to_obj["properties"].append({
-                "id": key, "type": "string", "nullable": True,
-                "display": {"name": f"{from_obj['id']} instance",
-                            "description": f"The {from_obj['id']} this belongs "
-                                           "to."},
-                "source": {"column": key}})
+        # A link is a row in `edges` (from item, to item, the link, the quotation,
+        # a review state), so it needs no column on either type and may be
+        # many-to-many. The bundle format wants join keys, so it gets the one
+        # key both sides have.
         links.append({
             "id": link_id, "from": from_obj["id"], "to": to_obj["id"],
-            "display": display, "cardinality": "one-to-many",
-            "join": {"fromKeys": ["instance_id"], "toKeys": [key]},
+            "display": {"name": row["display_name"] or row["property_id"],
+                        "description": row["description"] or ""},
+            "cardinality": "many-to-one" if row["cardinality"] == "one" else "many-to-many",
+            "join": {"fromKeys": ["instance_id"], "toKeys": ["instance_id"]},
         })
 
     return assemble_bundle(

@@ -97,8 +97,11 @@
         {% if page.suggestions %}
         {% for s in page.suggestions %}
         <div style="border-left:3px solid #1d4ed8;background:#fafafa;padding:.7em 1em;margin-bottom:.6em">
-          <p style="margin:0"><strong>{{ s.type_id }}</strong>
+          <p style="margin:0"><strong>{{ 'Link' if s.properties._link else s.type_id }}</strong>
             <span class="muted">&middot; {{ s.confidence }} &middot; {{ s.engine }}</span></p>
+          {% if s.properties._link %}
+          <p style="margin:.3em 0;font-weight:600">{{ s.properties.from_name }} <span class="faint">({{ s.properties.from_type }})</span> &mdash;{{ s.type_id }}&rarr; {{ s.properties.to_name }} <span class="faint">({{ s.properties.to_type }})</span></p>
+          {% endif %}
           {% if s.excerpt %}
           <blockquote class="muted" style="border-left:3px solid #ccc;padding-left:1em;margin:.4em 0">
             {{ s.excerpt }}
@@ -111,7 +114,7 @@
             <input type="hidden" name="suggestion_id" value="{{ s.suggestion_id }}">
             <table style="margin:.3em 0">
               {% for key, value in s.properties.items() %}
-              {% if key != 'page_no' %}
+              {% if key != 'page_no' and not s.properties._link %}
               <tr>
                 <td class="muted" style="padding-right:.6em">{{ key }}</td>
                 {# Editable on the way in: the common case is the machine spotting

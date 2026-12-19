@@ -610,6 +610,26 @@ def managed_object_types(bundle: dict) -> list[dict]:
             if (o.get("extensions", {}).get("orpheus", {}) or {}).get("managed")]
 
 
+def machine_columns(bundle: dict | None, type_id: str, keys=()) -> set[str]:
+    """Columns of a type that nobody types or a model guesses: the matching key,
+    and the key a link keeps to the thing it points at.
+
+    A model asked for a link key invents an id (`person_jeffrey`) that points at
+    nothing, and a person has no use for an editable key worked out from a name.
+    Linking is done by matching, never by asking for the id.
+    """
+    # `keys`: what a stored offer carries. Offers made before links stopped
+    # having a column still hold one, and it must not be shown or kept.
+    cols = {"naive_key"} | {k for k in keys if k.endswith("_instance_id") and k != "instance_id"}
+    for link in (bundle or {}).get("links", []) or []:
+        join = link.get("join") or {}
+        if link.get("from") == type_id:
+            cols.update(k for k in join.get("fromKeys", []) if k != "instance_id")
+        if link.get("to") == type_id:
+            cols.update(k for k in join.get("toKeys", []) if k != "instance_id")
+    return cols
+
+
 def table_name(obj: dict) -> str | None:
     return (obj.get("source") or {}).get("table")
 

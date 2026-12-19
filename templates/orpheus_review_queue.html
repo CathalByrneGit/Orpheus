@@ -39,12 +39,14 @@
                  padding:.1em .4em; font-family:inherit; font-size:.95em }
   .rq-progress { color:#666; margin:0 0 1em }
   .rq-tally b { color:#222 }
+  .rq-headline { font-weight:600; font-size:1.05em; margin:0 0 .8em }
   .rq-reason { color:#666; font-style:italic; margin:.4em 0 1em }
   .rq-busy { opacity:.45; pointer-events:none }
   .rq-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin:1rem 0 .4rem }
   .rq-buttons button { min-width: 5.5rem }
   .rq-buttons .primary { background:#1f5a4b; color:#fff; border-color:#1f5a4b }
   .rq-buttons .grow { margin-left:auto }
+  .rq-buttons .arrow { min-width: 2.6rem; font-size: 1.3rem; line-height: 1; padding: .25rem .7rem }
 </style>
 
 <div id="rq-root">
@@ -58,8 +60,8 @@
     <kbd>c</kbd> confirm &middot;
     <kbd>a</kbd> amend &middot;
     <kbd>r</kbd> reject &middot;
-    <kbd>s</kbd> skip &middot;
-    <kbd>b</kbd> back &middot;
+    <kbd>&rarr;</kbd> next &middot;
+    <kbd>&larr;</kbd> previous &middot;
     <kbd>o</kbd> open the document
     <br>
     In amend: edit a value, then <kbd>Enter</kbd> to save, <kbd>Esc</kbd> to
@@ -83,7 +85,7 @@
 
   var at = 0;
   var amending = false;
-  var tally = { confirmed: 0, amended: 0, rejected: 0, skipped: 0 };
+  var tally = { confirmed: 0, amended: 0, rejected: 0 };
   // What each card was decided as, so `back` can say what it is changing and
   // a re-decision can be labelled honestly rather than called an undo.
   var decided = {};
@@ -99,7 +101,7 @@
 
   function renderTally() {
     var parts = [];
-    ["confirmed", "amended", "rejected", "skipped"].forEach(function (k) {
+    ["confirmed", "amended", "rejected"].forEach(function (k) {
       if (tally[k]) parts.push(tally[k] + " " + k);
     });
     tallyEl.textContent = parts.length ? " · " + parts.join(", ") : "";
@@ -119,6 +121,8 @@
       return;
     }
     cardEl.appendChild(text("p", "That is the batch."));
+    var bar = document.getElementById("rq-buttons");
+    bar.appendChild(button("\u2039", "Previous (b or \u2190)", back, "arrow"));
     var reviewed = tally.confirmed + tally.amended + tally.rejected;
     cardEl.appendChild(text("p",
       reviewed
@@ -160,6 +164,7 @@
       card.excerpt || "No excerpt was recorded for this extraction.",
       "rq-excerpt"));
 
+    if (card.headline) cardEl.appendChild(text("p", card.headline, "rq-headline"));
     var table = document.createElement("table");
     table.className = "rq-values";
     card.amendable.forEach(function (name) {
@@ -205,17 +210,18 @@
     }
     bar.appendChild(button(suggested ? "Record" : "Confirm", "c",
                            function () { decide("confirm"); }, "primary"));
-    bar.appendChild(button("Amend", "a", toInputs));
+    if (card.amendable.length) bar.appendChild(button("Amend", "a", toInputs));
     bar.appendChild(button(suggested ? "Not worth it" : "Reject", "r",
                            function () { decide("reject"); }));
-    bar.appendChild(button("Skip", "s", skip, "grow"));
-    bar.appendChild(button("Back", "b", back));
-    bar.appendChild(button("Open document", "o", openDocument));
+    bar.appendChild(button("Open document", "o", openDocument, "grow"));
+    bar.appendChild(button("\u2039", "Previous (b or \u2190)", back, "arrow"));
+    bar.appendChild(button("\u203a", "Next (s or \u2192)", skip, "arrow"));
   }
 
+  // Moving between cards decides nothing, so it is not counted as anything, and
+  // it stops at the last card: the batch is over when the last one is decided.
   function skip() {
-    var card = cards[at];
-    if (!decided[card.instance_id]) tally.skipped += 1;
+    if (at >= cards.length - 1) { say("That is the last one."); return; }
     at += 1; render(); say("");
   }
   function back() {
@@ -314,7 +320,9 @@
         if (was) tally[was] -= 1;
         decided[card.instance_id] = verb + "ed";
         tally[verb + "ed"] += 1;
-        at += 1;
+        // An offer is settled once: the store will not take a second decision on
+        // it, so it leaves the deck. A recorded fact stays reachable with ‹.
+        if (card.kind === "suggestion") cards.splice(at, 1); else at += 1;
         render();
         say("");
       })
@@ -327,7 +335,10 @@
   }
 
   function onKey(event) {
-    if (at >= cards.length) return;
+    if (at >= cards.length) {
+      if ((event.key === "b" || event.key === "ArrowLeft") && cards.length) { event.preventDefault(); back(); }
+      return;
+    }
     if (amending) {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -345,8 +356,8 @@
       case "c": event.preventDefault(); decide("confirm"); break;
       case "r": event.preventDefault(); decide("reject"); break;
       case "a": event.preventDefault(); toInputs(); break;
-      case "s": event.preventDefault(); skip(); break;
-      case "b": event.preventDefault(); back(); break;
+      case "s": case "ArrowRight": event.preventDefault(); skip(); break;
+      case "b": case "ArrowLeft": event.preventDefault(); back(); break;
       case "o": event.preventDefault(); openDocument(); break;
       default: break;
     }

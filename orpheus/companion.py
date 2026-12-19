@@ -387,6 +387,29 @@ def _engine_offers(store: Store, document_id: str, page_no: int, text: str,
             "confidence": entity.get("confidence"),
         })
 
+    # Links the model saw between the things it offered. They are offers too:
+    # nothing is stored until a person records one, and it can only be recorded
+    # once both of its ends have been.
+    by_local = {e.get("instance_id"): e for e in population.get("entities", [])}
+    declared = {l["id"] for l in bundle.get("links", []) or []}
+    for rel in population.get("relationships", []):
+        a_, b_ = by_local.get(rel.get("from_instance_id")), by_local.get(rel.get("to_instance_id"))
+        evidence = (rel.get("evidence") or "").strip()
+        if not a_ or not b_ or rel.get("link_type_id") not in declared or not evidence:
+            continue
+        name = lambda e: ((e.get("properties") or {}).get("name") or e.get("excerpt") or "").strip()
+        if not name(a_) or not name(b_):
+            continue
+        start, end, alignment = align(text, evidence, None)
+        offers.append({
+            "type_id": rel["link_type_id"],
+            "properties": {"_link": True, "from_type": a_["type_id"], "from_name": name(a_),
+                           "to_type": b_["type_id"], "to_name": name(b_), "page_no": page_no},
+            "excerpt": evidence, "char_start": start, "char_end": end, "alignment": alignment,
+            "source": "ai_cloud" if tier == "cloud" else "ai_local",
+            "confidence": rel.get("confidence") or confidence_for_alignment(alignment),
+        })
+
     if not context:
         return offers, 0
     kept = [o for o in offers if _on_this_page(o, text)]
@@ -515,7 +538,15 @@ def accept_suggestion(store: Store, suggestion_id: str, actor_id: str,
             "anything still outstanding.")
 
     bundle = bundle or bundle_mod.active(store)
-    values = dict(suggestion["properties"] or {})
+    if (suggestion["properties"] or {}).get("_link"):
+        return _accept_link(store, suggestion, actor_id, note)
+    # Never a key nobody can have typed: an invented link id would point at
+    # nothing, and the matching key is worked out from the name.
+    hidden = bundle_mod.machine_columns(
+        bundle, suggestion["type_id"],
+        list(suggestion["properties"] or {}) + list(properties or {}))
+    values = {k: v for k, v in (suggestion["properties"] or {}).items() if k not in hidden}
+    properties = {k: v for k, v in (properties or {}).items() if k not in hidden}
     corrected = {k: v for k, v in (properties or {}).items()
                  if str(values.get(k, "")) != str(v)}
     values.update(properties or {})
@@ -555,6 +586,74 @@ def accept_suggestion(store: Store, suggestion_id: str, actor_id: str,
                     previous=suggestion["properties"], new=values,
                     actor_id=actor_id, note=note)
     return {**get_suggestion(store, suggestion_id), "corrected": corrected}
+
+
+def find_item(store: Store, document_id: str, type_id: str, name: str,
+              bundle: dict | None = None) -> str | None:
+    """The instance of `type_id` recorded from this document under this name."""
+    bundle = bundle or bundle_mod.active(store)
+    obj = bundle_mod.object_type(bundle, type_id) if bundle else None
+    table = bundle_mod.table_name(obj) if obj else None
+    if not table or not store.table_exists(table):
+        return None
+    cols = store.columns(table)
+    skip = {"instance_id", "document_id", "source", "status", "amended_by", "amended_at",
+            "created_at", "naive_key"}
+    text_cols = [c for c in cols if c not in skip and not c.endswith("_instance_id")]
+    rows = store.query(
+        f'SELECT * FROM "{table}" WHERE document_id = ? AND status != \'rejected\'', (document_id,))
+    norm = lambda v: " ".join(str(v or "").lower().split())
+    wanted = norm(name)
+    if not wanted:
+        return None
+    exact = [r for r in rows if wanted in {norm(r[c]) for c in text_cols if r[c]}]
+    if exact:
+        return exact[0]["instance_id"]
+    # A type with no name (an email has a subject and a body) is found by what
+    # it holds: the link was offered under words taken from the message itself.
+    inside = [r for r in rows if any(norm(r[c]) and (wanted in norm(r[c]) or norm(r[c]) in wanted)
+                                     for c in text_cols if r[c])]
+    if len(inside) == 1:
+        return inside[0]["instance_id"]
+    return rows[0]["instance_id"] if len(rows) == 1 else None
+
+
+def _accept_link(store: Store, suggestion: dict, actor_id: str, note: str | None) -> dict:
+    """Record a link between two items already recorded from this document."""
+    p = suggestion["properties"]
+    ends = []
+    for side in ("from", "to"):
+        found = find_item(store, suggestion["document_id"], p[f"{side}_type"], p[f"{side}_name"])
+        if not found:
+            raise OrpheusError(
+                f"Record {p[f'{side}_name']} ({p[f'{side}_type']}) first, then record this link: "
+                "a link joins two things that are already recorded.")
+        ends.append(found)
+    existing = store.one(
+        "SELECT edge_id FROM edges WHERE from_instance_id = ? AND to_instance_id = ? "
+        "AND link_type_id = ? AND status != 'rejected'",
+        (ends[0], ends[1], suggestion["type_id"]))
+    edge_id = existing["edge_id"] if existing else new_id("edge")
+    with store.transaction():
+        if not existing:
+            store.insert("edges", {
+                "edge_id": edge_id, "from_instance_id": ends[0], "to_instance_id": ends[1],
+                "link_type_id": suggestion["type_id"], "document_id": suggestion["document_id"],
+                "evidence": suggestion["excerpt"] or "", "source": "human",
+                "confidence": suggestion["confidence"], "status": "confirmed",
+                "created_at": now()})
+            record_edit(store, "edges", edge_id, suggestion["document_id"], "extract",
+                        new={"link_type_id": suggestion["type_id"], "from": ends[0], "to": ends[1]},
+                        actor_id=actor_id)
+        store.execute(
+            "UPDATE suggestions SET status = 'accepted', instance_id = ?, decided_by = ?, "
+            "decided_at = ?, note = ? WHERE suggestion_id = ?",
+            (edge_id, actor_id, now(), note, suggestion["suggestion_id"]))
+        record_edit(store, "suggestions", suggestion["suggestion_id"],
+                    suggestion["document_id"], "accept_suggestion",
+                    previous=suggestion["properties"], new=suggestion["properties"],
+                    actor_id=actor_id, note=note)
+    return {**get_suggestion(store, suggestion["suggestion_id"]), "corrected": {}}
 
 
 def dismiss_suggestion(store: Store, suggestion_id: str, actor_id: str,
@@ -612,11 +711,16 @@ def passage(store: Store, document_id: str, page_no: int,
         "SELECT actor_id, engine, n_reads, first_read, last_read "
         "FROM reading_passages WHERE document_id = ? AND page_no = ?",
         (document_id, page_no))
+    bundle = bundle_mod.active(store)
     return {
         "document_id": document_id, "page_no": page_no,
         "text": page["text"], "char_count": page["char_count"],
-        "suggestions": [{**r, "properties": from_json(r["properties_json"]) or {}}
-                        for r in rows],
+        # Without the columns nobody types and no model should guess.
+        "suggestions": [{**r, "properties": {
+            k: v for k, v in (from_json(r["properties_json"]) or {}).items()
+            if k not in bundle_mod.machine_columns(
+                bundle, r["type_id"], from_json(r["properties_json"]) or {})}}
+            for r in rows],
         "read_by": reads,
         "has_been_read": bool(reads),
     }

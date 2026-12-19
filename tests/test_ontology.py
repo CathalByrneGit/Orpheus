@@ -978,7 +978,7 @@ def test_a_link_can_be_added_by_name_with_no_document(corpus, model):
     assert added["candidate"]["n_documents"] == 0          # nobody's quotation backs it
 
 
-def test_a_one_link_keeps_its_key_on_the_from_side_and_a_many_link_on_the_to_side(corpus):
+def test_links_add_no_column_to_either_type(corpus):
     from orpheus import ontology as ont
     for t in ("Mail", "Human"):
         ont.add_by_hand(corpus, None, "", "object_type", t, "act_a")
@@ -988,12 +988,11 @@ def test_a_one_link_keeps_its_key_on_the_from_side_and_a_many_link_on_the_to_sid
                     type_id="Mail", to_type_id="Human", cardinality="many")
     bundle = ont.draft_bundle(corpus, "t")["bundle"]
     cols = {o["id"]: [p["id"] for p in o["properties"]] for o in bundle["objects"]}
-    assert "sender_instance_id" in cols["Mail"] and "sender_instance_id" not in cols["Human"]
-    assert "mail_instance_id" in cols["Human"]
+    assert not any(c.endswith("_instance_id") and c != "instance_id"
+                   for cs in cols.values() for c in cs)
     links = {l["id"]: l for l in bundle["links"]}
     assert links["sender"]["cardinality"] == "many-to-one"
-    assert links["sender"]["join"] == {"fromKeys": ["sender_instance_id"], "toKeys": ["instance_id"]}
-    assert links["cc"]["cardinality"] == "one-to-many"
+    assert links["cc"]["cardinality"] == "many-to-many"
 
 
 def test_making_a_page_groups_an_items_mentions_and_is_repeatable(corpus, model):
@@ -1017,3 +1016,48 @@ def test_making_a_page_groups_an_items_mentions_and_is_repeatable(corpus, model)
     again = items.make_page(corpus, "Person", key, "act_a")
     assert not again["created"] and again["mentions_linked"] == 0      # nothing is doubled
     assert all(r["has_page"] for r in items.flat_items(corpus)["items"])
+
+
+def test_link_keys_and_the_matching_key_are_never_asked_of_a_model():
+    from orpheus import bundle as b
+    bundle = {"links": [
+        {"id": "sender", "from": "Mail", "to": "Human",
+         "join": {"fromKeys": ["sender_instance_id"], "toKeys": ["instance_id"]}},
+        {"id": "cc", "from": "Mail", "to": "Human",
+         "join": {"fromKeys": ["instance_id"], "toKeys": ["mail_instance_id"]}}]}
+    assert b.machine_columns(bundle, "Mail") == {"naive_key", "sender_instance_id"}
+    assert b.machine_columns(bundle, "Human") == {"naive_key", "mail_instance_id"}
+    assert b.machine_columns(bundle, "Other") == {"naive_key"}
+
+
+def test_a_table_dumped_as_markup_reads_as_text():
+    from orpheus.textract import plain_from_markup
+    raw = ('<table border="1"><tr><td>From:</td><td>jeffrey E. &lt;j@x.com&gt;</td></tr>'
+           '<tr><td>To:</td><td>Zorro</td></tr></table>\n\nbody here')
+    text = plain_from_markup(raw)
+    assert "From: jeffrey E. <j@x.com>" in text and "To: Zorro" in text
+    assert "<td>" not in text and "&lt;" not in text and "body here" in text
+    assert plain_from_markup("no markup & <b> stays") == "no markup & <b> stays"
+
+
+def test_two_items_can_be_linked_by_hand_through_a_declared_link(corpus, model):
+    from orpheus import items, entities, ontology as ont
+    result = survey(corpus, engine="chat", actor_id="act_a", min_support=1)
+    person = next(c for c in result["candidates"] if c["type_id"] == "Person"
+                  and c["kind"] == "object_type")
+    review_candidate(corpus, person["candidate_id"], "accepted", "act_a")
+    ont.add_by_hand(corpus, None, "", "link_type", "knows", "act_a",
+                    type_id="Person", to_type_id="Person", cardinality="many")
+    assert ont.sync_accepted(corpus, "act_a")["synced"]
+    d = corpus.scalar("SELECT document_id FROM documents LIMIT 1")
+    words = corpus.scalar("SELECT text FROM document_pages WHERE document_id = ?", (d,)).split()
+    entities.add_by_hand(corpus, d, words[0], "Person", words[0], "act_a")
+    entities.add_by_hand(corpus, d, words[1], "Person", words[1], "act_a")
+    a, b = [g["key"] for g in items.list_items(corpus)["items"][:2]]
+    options = items.links_for(corpus, "Person")
+    assert any(o["link_id"] == "knows" and o["outgoing"] for o in options)
+    made = items.link_by_hand(corpus, "Person", a, "knows", "Person", b, True, "act_a")
+    assert made["created"] and corpus.scalar("SELECT COUNT(*) FROM edges") == 1
+    assert not items.link_by_hand(corpus, "Person", a, "knows", "Person", b, True, "act_a")["created"]
+    with pytest.raises(OrpheusError, match="no link"):
+        items.link_by_hand(corpus, "Person", a, "nope", "Person", b, True, "act_a")

@@ -563,3 +563,68 @@ def test_offered_suggestions_are_cards_in_the_review_queue(reading):
     accept_suggestion(reading, card["suggestion_id"], "act_a")
     again = review.review_queue(reading, actor={"is_admin": True})
     assert card["suggestion_id"] not in {c.get("suggestion_id") for c in again["cards"]}
+
+
+# -- links between recorded things ------------------------------------------
+
+def _link_offer(store, link_id="sender"):
+    from orpheus.utils import to_json
+    store.insert("suggestions", {
+        "suggestion_id": "sug_link1", "document_id": "doc_1", "page_no": 1,
+        "type_id": link_id, "engine": "llm", "source": "ai_cloud", "confidence": 1.0,
+        "properties_json": to_json({"_link": True, "from_type": "Mail", "from_name": "Re: x",
+                                    "to_type": "Human", "to_name": "Jeffrey", "page_no": 1}),
+        "excerpt": "From: Jeffrey", "fingerprint": "fp_link", "status": "offered",
+        "suggested_at": "2026-01-01"})
+    return "sug_link1"
+
+
+def test_recording_a_link_joins_two_recorded_things_and_keeps_the_quote(reading, monkeypatch):
+    import orpheus.companion as c
+    ids = {"Mail": "inst_mail", "Human": "inst_human"}
+    monkeypatch.setattr(c, "find_item", lambda store, doc, type_id, name, bundle=None: ids[type_id])
+    sid = _link_offer(reading)
+    accepted = accept_suggestion(reading, sid, "act_a")
+    edge = reading.one("SELECT * FROM edges")
+    assert accepted["status"] == "accepted" and accepted["instance_id"] == edge["edge_id"]
+    assert (edge["from_instance_id"], edge["to_instance_id"]) == ("inst_mail", "inst_human")
+    assert edge["link_type_id"] == "sender" and edge["evidence"] == "From: Jeffrey"
+    assert edge["status"] == "confirmed" and edge["source"] == "human"
+
+
+def test_a_link_cannot_be_recorded_before_its_ends(reading, monkeypatch):
+    import orpheus.companion as c
+    monkeypatch.setattr(c, "find_item", lambda *a, **k: None)
+    sid = _link_offer(reading)
+    with pytest.raises(OrpheusError, match="Record Re: x .*first"):
+        accept_suggestion(reading, sid, "act_a")
+    assert reading.scalar("SELECT COUNT(*) FROM edges") == 0
+    assert get_suggestion(reading, sid)["status"] == "offered"       # still there to do later
+
+
+def test_a_link_finds_a_recorded_item_of_a_type_that_has_no_name(reading):
+    from orpheus import companion as c
+    reading.execute("CREATE TABLE IF NOT EXISTS instances_Memo (instance_id TEXT, document_id TEXT, "
+                    "source TEXT, status TEXT, subject TEXT, body TEXT)")
+    reading.execute("INSERT INTO instances_Memo VALUES ('inst_m','doc_1','human','confirmed','Re:','i liked it.  he is bright')")
+    reading.conn.commit()
+    bundle = {"objects": [{"id": "Memo", "properties": []}], "links": []}
+    import orpheus.bundle as b
+    orig = b.table_name
+    b.table_name = lambda o: "instances_" + o["id"]
+    try:
+        assert c.find_item(reading, "doc_1", "Memo", "i liked it.  he is bright", bundle) == "inst_m"
+        assert c.find_item(reading, "doc_1", "Memo", "something else", bundle) == "inst_m"   # the only one
+    finally:
+        b.table_name = orig
+
+
+def test_a_stored_offer_with_an_old_link_key_never_keeps_or_shows_it(reading):
+    from orpheus.utils import to_json
+    reading.insert("suggestions", {
+        "suggestion_id": "sug_old", "document_id": "doc_1", "page_no": 1, "type_id": "Party",
+        "engine": "llm", "source": "ai_cloud", "confidence": 1.0, "fingerprint": "fp_old",
+        "properties_json": to_json({"name": "Ardmore Digital Ltd", "emailmessage_instance_id": "email_thread_1"}),
+        "excerpt": "Ardmore Digital Ltd", "status": "offered", "suggested_at": "2026-01-01"})
+    shown = passage(reading, "doc_1", 1)["suggestions"]
+    assert all("emailmessage_instance_id" not in s["properties"] for s in shown)

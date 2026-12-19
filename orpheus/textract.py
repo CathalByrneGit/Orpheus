@@ -372,6 +372,51 @@ def _repaginate(pages: list[str]) -> list[str]:
     return out or [""]
 
 
+_TABLE_MARKUP = re.compile(r"<t[dr]\b|<table\b", re.I)
+
+
+def plain_from_markup(text: str) -> str:
+    """Text of a file whose body is HTML table markup, as the words a person reads.
+
+    Some text exports (an email dumped as `<table><tr><td>From:</td>...`) carry
+    their header as markup. Left alone, every quotation taken from it is full of
+    tags and `&lt;`, and a name is read with the entity stuck to it. Rows become
+    lines, cells are separated by a space, entities are decoded. Text with no
+    table markup is returned untouched.
+    """
+    if not _TABLE_MARKUP.search(text):
+        return text
+    import html
+    from html.parser import HTMLParser
+
+    class _Plain(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.out: list[str] = []
+
+        def handle_data(self, data):
+            self.out.append(data)
+
+        def handle_endtag(self, tag):
+            if tag in ("td", "th"):
+                self.out.append(" ")
+            elif tag == "tr":
+                self.out.append("\n")
+            elif tag == "table":
+                self.out.append("\n\n")
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "br":
+                self.out.append("\n")
+
+    parser = _Plain()
+    parser.feed(text)
+    parser.close()
+    joined = "".join(parser.out)
+    lines = [" ".join(line.split()) for line in html.unescape(joined).split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip() + "\n"
+
+
 def page_texts(path: str | Path, kind: str) -> list[str]:
     """Page texts for any supported kind. An image has none until OCR runs."""
     if kind == "pdf":
@@ -382,7 +427,8 @@ def page_texts(path: str | Path, kind: str) -> list[str]:
     if kind == "docx":
         return _repaginate(split_pages(docx_text(path)))
     if kind == "text":
-        return _repaginate(split_pages(Path(path).read_text(errors="replace")))
+        return _repaginate(split_pages(
+            plain_from_markup(Path(path).read_text(errors="replace"))))
     if kind == "image":
         return [""]
     raise OrpheusError(f"Unhandled document kind: {kind}")

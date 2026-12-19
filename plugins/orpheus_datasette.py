@@ -280,7 +280,6 @@ def register_routes():
         (r"^/-/orpheus/registers$", registers_page),
         (r"^/-/orpheus/registers/act$", registers_act),
         (r"^/-/orpheus/registers/add$", registers_add),
-        (r"^/-/orpheus/upload-many$", upload_many),
         (r"^/-/orpheus/items$", items_page),
         (r"^/-/orpheus/items/act$", items_act),
         (r"^/-/orpheus/ontology$", ontology_page),
@@ -1320,7 +1319,19 @@ async def items_page(datasette, request):
                               {"type_id": args["open_type"], "key": args["key"]})
         if s2 == 200:
             opened, mentions = {"type_id": args["open_type"], "key": args["key"]}, got["mentions"]
+    link_options, name_lists = [], {}
+    if opened:
+        _, got = await _call(datasette, request, "GET", "/items/links",
+                             {"type_id": opened["type_id"]})
+        link_options = (got or {}).get("links", [])
+        for other in {o["other_type"] for o in link_options}:
+            _, names = await _call(datasette, request, "GET", "/items",
+                                   {"type_id": other, "limit": "200"})
+            name_lists[other] = [(i["name"], i["key"]) for i in (names or {}).get("items", [])]
+    choices_json = json.dumps([[n, k, t] for t, pairs in name_lists.items() for n, k in pairs])
     return await _render(datasette, request, "orpheus_items.html", {
+        "link_options": link_options, "name_lists": name_lists,
+        "choices_json": choices_json if opened else "[]",
         "listed": listed, "filters": query, "opened": opened, "mentions": mentions,
         "back": "/-/orpheus/items" + ("?" + request.query_string if request.query_string else ""),
         "can_edit": await _is_admin(datasette, request),
@@ -1348,6 +1359,18 @@ async def items_act(datasette, request):
         status, result = await _call(datasette, request, "POST", "/items/remove", payload)
         note = f"Removed {result.get('removed')} mention(s). They stay in the history." if status == 200 else None
         back = "/-/orpheus/items"
+    elif action == "link":
+        link_id, direction, other_type = (form.get("option") or "||").split("|")[:3] + [""] * 3
+        other_key = ""
+        for name, key, kind in json.loads(form.get("other_choices") or "[]"):
+            if kind == other_type and name.strip().lower() == (form.get("other") or "").strip().lower():
+                other_key = key
+        status, result = await _call(datasette, request, "POST", "/items/link", {
+            **payload, "link_id": link_id, "outgoing": direction == "out",
+            "other_type": other_type, "other_key": other_key})
+        note = ("Linked." if result.get("created") else "Already linked.") if status == 200 else None
+        if status != 200 and not other_key:
+            return _redirect(datasette, back, error="Choose the other item from the list.")
     elif action in ("confirm", "reject"):
         status, result = await _call(datasette, request, "POST",
                                      f"/instances/{form.get('instance_id')}/{action}", {})
@@ -1923,7 +1946,7 @@ async def settings_page(datasette, request):
     })
 
 
-async def upload_many(datasette, request):
+async def _upload_batch(datasette, request, form):
     """Add several files, or a whole folder, into one folder of the store.
 
     Each file keeps the path the browser reports (`relpath`), under the folder
@@ -1931,15 +1954,6 @@ async def upload_many(datasette, request):
     thousand pages to a model on one click, so each document is processed from
     its own page, where the AI choice and consent are shown.
     """
-    if not request.actor:
-        return Response.text("Sign in to use Orpheus.", status=403)
-    if request.method != "POST":
-        return _redirect(datasette, "/-/orpheus")
-    max_bytes = int(_config(datasette).get("max_file_size", 50 * 1024 * 1024))
-    try:
-        form = await request.form(files=True, max_file_size=max_bytes)
-    except BadRequest as exc:
-        return _redirect(datasette, "/-/orpheus", error=f"Upload rejected: {exc}")
     files = [f for f in form.getlist("file") if getattr(f, "filename", "")]
     paths = form.getlist("relpath")
     if not files:
@@ -2005,7 +2019,12 @@ async def upload(datasette, request):
             # Request.form() turns every limit failure into BadRequest, which
             # Datasette would otherwise render as a bare 400 page.
             return _redirect(datasette, "/-/orpheus", error=f"Upload rejected: {exc}")
-        uploaded = form.get("file")
+        many = getattr(form, "getlist", None)
+        sent = [f for f in (many("file") if many else [form.get("file")])
+                if getattr(f, "filename", "")]
+        if len(sent) > 1 or (many and many("relpath")):
+            return await _upload_batch(datasette, request, form)
+        uploaded = sent[0] if sent else None
     else:
         form = await request.post_vars()
         uploaded = None
