@@ -145,7 +145,7 @@ def test_every_tool_tells_the_model_not_to_use_raw_sql(served):
     # needs_review is a report with no SQL equivalent worth writing.
     acts = ("orpheus_record", "orpheus_settle_suggestion", "orpheus_needs_review",
             "orpheus_record_comparison", "orpheus_reject_register_row",
-            "orpheus_decide_ontology_candidate")
+            "orpheus_decide_ontology_candidate", "orpheus_make_page")
     lookups = [t for t in tools
                if t.name.startswith("orpheus_") and t.name not in acts]
     assert lookups
@@ -551,11 +551,12 @@ def test_a_stranger_gets_no_ranking_for_a_page_they_cannot_see(paged):
 
 @pytest.mark.parametrize("config, expected", [
     ({}, None),
-    ({"default_model": "gpt-5"}, None),          # a global default is not a choice for this job
+    ({"default_model": "gpt-5"}, "gpt-5"),       # the page's own default is a choice
+    ({"default_model": "gpt-5", "purposes": {"orpheus": {"model": "a/b"}}}, "a/b"),
     ({"purposes": {"orpheus": {"model": "openrouter/x/y"}}}, "openrouter/x/y"),
     ({"purposes": {"agent": {"model": "gpt-5"}}}, None),
 ])
-def test_only_a_choice_for_the_orpheus_job_counts(monkeypatch, config, expected):
+def test_the_jobs_own_pick_or_the_pages_default_counts(monkeypatch, config, expected):
     web_config = pytest.importorskip("datasette_llm.web_config")
     plugin = _models_plugin()
     monkeypatch.setattr(web_config, "effective_config", lambda _: config)
@@ -588,3 +589,30 @@ def test_the_secret_list_is_built_once_not_per_lookup():
     finally:
         undo()
         datasette_secrets.get_secrets = real
+
+
+def test_the_overview_says_plainly_what_is_and_is_not_there(served):
+    result = call(agent.overview, served)
+    assert result["documents"] >= 1
+    assert "document(s)" in result["summary"] and "wiki" in result["summary"]
+    assert "instances_<Type>" in result["reading"]            # the join path is spelled out
+
+
+def test_listing_items_returns_the_shape_an_answer_needs(served):
+    result = call(agent.list_items, served)
+    assert set(result) >= {"items", "n_total", "n_distinct_names", "reading"}
+    assert "count distinct names" in result["reading"]
+    for row in result["items"]:
+        assert {"name", "status", "quote", "filename", "has_page"} <= set(row)
+
+
+def test_a_lookup_also_reports_recorded_items_with_no_page(served):
+    result = call(agent.find_entity, served, query="Ardmore")
+    assert "recorded_items" in result and "never 'absent'" in result["reading"]
+
+
+def test_the_page_text_can_be_left_out_of_the_passage(served):
+    full = call(agent.passage, served, document_id="doc_1", page_no=1)
+    lean = call(agent.passage, served, document_id="doc_1", page_no=1,
+                include_text=False, status="offered")
+    assert full["passage"]["text"] and lean["passage"]["text"] is None

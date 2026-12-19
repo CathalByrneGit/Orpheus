@@ -263,6 +263,8 @@ def register_routes():
         (r"^/-/orpheus/settings$", settings_page),
         (r"^/-/orpheus/ref/(?P<ref>[^/]+)$", ref_permalink),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)/redact$", redact_act),
+        (r"^/-/orpheus/document/(?P<document_id>[^/]+)/mark$", ontology_mark),
+        (r"^/-/orpheus/document/(?P<document_id>[^/]+)/file$", document_file_act),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)/scan/(?P<page_no>\d+)$", scan_page),
         (r"^/-/orpheus/document/(?P<document_id>[^/]+)$", document_page),
         (r"^/-/orpheus/review/queue$", review_queue_page),
@@ -277,6 +279,10 @@ def register_routes():
         (r"^/-/orpheus/static/(?P<path>.*)$", static_asset),
         (r"^/-/orpheus/registers$", registers_page),
         (r"^/-/orpheus/registers/act$", registers_act),
+        (r"^/-/orpheus/registers/add$", registers_add),
+        (r"^/-/orpheus/upload-many$", upload_many),
+        (r"^/-/orpheus/items$", items_page),
+        (r"^/-/orpheus/items/act$", items_act),
         (r"^/-/orpheus/ontology$", ontology_page),
         (r"^/-/orpheus/ontology/act$", ontology_act),
         (r"^/-/orpheus/ontology/export$", ontology_export),
@@ -426,6 +432,8 @@ async def read_page(datasette, request):
         "agent_available": await _agent_available(datasette, request.actor,
                                                   capabilities or {}),
         "chat_passage": _chat_passage(page.get("text") or ""),
+        "is_admin": await _is_admin(datasette, request),
+        **(await _ontology_choices(datasette, request)),
         "error": request.args.get("error"),
         "note": request.args.get("note"),
     })
@@ -453,14 +461,14 @@ def _chat_passage(text: str) -> dict:
 async def _agent_available(datasette, actor, capabilities: dict) -> bool:
     """Would a chat opened by this person work?
 
-    Three things: datasette-agent is installed, a local model is enabled (it is the only one the chat is given), and this person may use
+    Three things: datasette-agent is installed, a model is chosen for the chat (and, if it is off-premise, sending is allowed), and this person may use
     the agent. Offering it otherwise is offering an error.
     """
     try:
         import datasette_agent  # noqa: F401
     except ImportError:
         return False
-    if not capabilities.get("local_model_configured"):
+    if not (capabilities.get("chat_ready") or capabilities.get("local_model_configured")):
         return False
     return bool(await datasette.allowed(action="datasette-agent", actor=actor))
 
@@ -531,7 +539,7 @@ async def read_act(datasette, request):
         if status != 200:
             return _redirect(datasette, back, error=result["error"]["message"])
         found = result.get("n_offered", 0)
-        note = (f"{found} thing(s) worth a look." if found else
+        note = (f"Read. {found} offered below." if found else
                 "Read, and nothing stood out. That is recorded too.")
         # What the context cost and what it caught, said plainly. A reader who
         # turned it on is entitled to know whether it earned the call.
@@ -1137,6 +1145,38 @@ async def registers_page(datasette, request):
     })
 
 
+async def registers_add(datasette, request):
+    """Upload a CSV as a new, staged register."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    back = "/-/orpheus/registers"
+    if request.method != "POST":
+        return _redirect(datasette, back)
+    try:
+        form = await request.form(files=True, max_file_size=20 * 1024 * 1024)
+    except BadRequest as exc:
+        return _redirect(datasette, back, error=f"Upload rejected: {exc}")
+    uploaded = form.get("file")
+    if uploaded is None or not getattr(uploaded, "filename", None):
+        return _redirect(datasette, back, error="Choose a CSV file.")
+    raw = await uploaded.read()
+    await uploaded.close()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return _redirect(datasette, back, error="That file is not UTF-8 text.")
+    status, result = await _call(datasette, request, "POST", "/registers", {
+        "csv": text, "name": form.get("name") or Path(uploaded.filename).stem,
+        "origin": uploaded.filename, "type_id": form.get("type_id"),
+        "name_column": form.get("name_column"),
+        "identifier_column": form.get("identifier_column")})
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    return _redirect(datasette, f"{back}?register_id={result['register_id']}",
+                     note=f"{result['n_rows']} row(s) staged. {result['caveat']} "
+                          "It is not evidence until an administrator promotes it.")
+
+
 async def registers_act(datasette, request):
     """Expose a column, hide one, promote a register, reject a row."""
     if not request.actor:
@@ -1225,6 +1265,7 @@ async def ontology_page(datasette, request):
     n_accepted = ((decided or {}).get("n_total", 0)
                   + (amended or {}).get("n_total", 0))
     return await _render(datasette, request, "orpheus_ontology.html", {
+        **(await _ontology_choices(datasette, request)),
         "candidates": listed.get("candidates", []),
         "n_candidates": listed.get("n_total", 0),
         "limit": listed.get("limit"),
@@ -1236,6 +1277,12 @@ async def ontology_page(datasette, request):
         # half-made decision the drafter refuses.
         "has_types": any(c["kind"] == "object_type" for c in accepted),
         "showing": request.args.get("status") or "proposed",
+        "tab": request.args.get("tab") or ("proposed" if request.args.get("status") else "current"),
+        "current": ((await _call(datasette, request, "GET", "/bundle"))[1] or {}),
+        "foreign": bool(((await _call(datasette, request, "GET", "/capabilities"))[1] or {}).get("bundle")
+                        and (((await _call(datasette, request, "GET", "/bundle"))[1] or {}).get("bundleId") not in ("ontology", "starter"))),
+        "placeholder": (((await _call(datasette, request, "GET", "/bundle"))[1] or {}).get("bundleId") == "starter"),
+        "installed": bool(((await _call(datasette, request, "GET", "/capabilities"))[1] or {}).get("bundle")),
         "ai": (await _call(datasette, request, "GET", "/ai"))[1] or {},
         "is_admin": await _is_admin(datasette, request),
         "error": request.args.get("error"),
@@ -1258,6 +1305,61 @@ async def ontology_export(datasette, request):
                              f'attachment; filename="{out["filename"]}"'})
 
 
+async def items_page(datasette, request):
+    """What has been recorded, one row per name. Open one to see its mentions."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    args = request.args
+    query = {k: args[k] for k in ("type_id", "status", "q", "page", "document_id") if args.get(k)}
+    status, listed = await _call(datasette, request, "GET", "/items", query)
+    if status != 200:
+        return _redirect(datasette, "/-/orpheus", error=listed["error"]["message"])
+    opened, mentions = None, []
+    if args.get("key") and args.get("open_type"):
+        s2, got = await _call(datasette, request, "GET", "/items/mentions",
+                              {"type_id": args["open_type"], "key": args["key"]})
+        if s2 == 200:
+            opened, mentions = {"type_id": args["open_type"], "key": args["key"]}, got["mentions"]
+    return await _render(datasette, request, "orpheus_items.html", {
+        "listed": listed, "filters": query, "opened": opened, "mentions": mentions,
+        "back": "/-/orpheus/items" + ("?" + request.query_string if request.query_string else ""),
+        "can_edit": await _is_admin(datasette, request),
+        "error": args.get("error"), "note": args.get("note"),
+    })
+
+
+async def items_act(datasette, request):
+    """Rename, remove or decide an item or one of its mentions."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    if request.method != "POST":
+        return _redirect(datasette, "/-/orpheus/items")
+    form = await request.post_vars()
+    back = form.get("back") or "/-/orpheus/items"
+    if not back.startswith("/-/orpheus/items"):
+        back = "/-/orpheus/items"
+    action = form.get("action")
+    payload = {"type_id": form.get("type_id"), "key": form.get("key")}
+    if action == "rename":
+        status, result = await _call(datasette, request, "POST", "/items/rename",
+                                     {**payload, "name": form.get("name")})
+        note = f"Renamed {result.get('renamed')} mention(s) to {result.get('name')}." if status == 200 else None
+    elif action == "remove":
+        status, result = await _call(datasette, request, "POST", "/items/remove", payload)
+        note = f"Removed {result.get('removed')} mention(s). They stay in the history." if status == 200 else None
+        back = "/-/orpheus/items"
+    elif action in ("confirm", "reject"):
+        status, result = await _call(datasette, request, "POST",
+                                     f"/instances/{form.get('instance_id')}/{action}", {})
+        note = "Confirmed." if action == "confirm" and status == 200 else (
+            "Removed." if status == 200 else None)
+    else:
+        return _redirect(datasette, back, error="Unknown action.")
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    return _redirect(datasette, back, note=note)
+
+
 async def ontology_act(datasette, request):
     """Survey, decide, draft. Three writes, one handler."""
     if not request.actor:
@@ -1266,6 +1368,8 @@ async def ontology_act(datasette, request):
         return _redirect(datasette, "/-/orpheus/ontology")
 
     form = await request.post_vars()
+    home = ("/-/orpheus/ontology?tab=build" if form.get("action") == "draft"
+            else "/-/orpheus/ontology?tab=proposed")
     action = form.get("action")
 
     if action == "survey":
@@ -1274,12 +1378,12 @@ async def ontology_act(datasette, request):
                                          "engine": form.get("engine") or None,
                                          "min_support": form.get("min_support"),
                                          "sample": form.get("sample"),
-                                         "tier": form.get("tier") or "local",
+                                         "tier": form.get("tier") or None,  # None: follow the chosen model
                                          "cloud_opt_in": bool(
                                              form.get("cloud_opt_in")),
                                      })
         if status != 200:
-            return _redirect(datasette, "/-/orpheus/ontology",
+            return _redirect(datasette, home,
                              error=result["error"]["message"])
         held = result.get("n_below_support") or 0
         return _redirect(
@@ -1302,7 +1406,7 @@ async def ontology_act(datasette, request):
                                               ).split(",") if t.strip()],
                                      })
         if status != 200:
-            return _redirect(datasette, "/-/orpheus/ontology",
+            return _redirect(datasette, home,
                              error=result["error"]["message"])
         problems = result.get("problems") or []
         # Drafted, never registered. Installing an ontology from a button is
@@ -1320,20 +1424,56 @@ async def ontology_act(datasette, request):
         # after the extraction has run, so it is said here.
         for warning in (result.get("warnings") or []):
             summary += " " + warning
-        return _redirect(datasette, "/-/orpheus/ontology",
+        return _redirect(datasette, home,
                          error="; ".join(problems) if problems else None,
                          note=summary)
 
+    if action == "add":
+        status, result = await _call(datasette, request, "POST", "/ontology/add", {
+            "kind": form.get("kind"), "name": form.get("name"),
+            "type_id": form.get("type_id"), "to_type_id": form.get("to_type_id"),
+            "data_type": form.get("data_type") or None,
+            "cardinality": form.get("cardinality") or None})
+        if status != 200:
+            return _redirect(datasette, "/-/orpheus/ontology?tab=current",
+                             error=result["error"]["message"])
+        c = result["candidate"]
+        what = c["type_id"] + ("." + c["property_id"] if c.get("property_id") else "")
+        return _redirect(datasette, "/-/orpheus/ontology?tab=current", note=f"Added {what}.")
     candidate_id = form.get("candidate_id") or ""
+    if action == "edit":
+        # Editing something accepted is two recorded decisions: reopen it, then
+        # decide again. Both land in the history; nothing is deleted.
+        home = "/-/orpheus/ontology?tab=current"
+        op = form.get("op")
+        new_name = (form.get("accepted_as") or "").strip()
+        if op == "rename" and not new_name:
+            return _redirect(datasette, home, error="Type the new name first.")
+        status, result = await _call(
+            datasette, request, "POST",
+            f"/ontology/candidates/{candidate_id}/reopen",
+            {"note": "edited from Current ontology"})
+        if status != 200:
+            return _redirect(datasette, home, error=result["error"]["message"])
+        decision = ({"decision": "accepted", "accepted_as": new_name}
+                    if op == "rename" else {"decision": "rejected"})
+        status, result = await _call(
+            datasette, request, "POST",
+            f"/ontology/candidates/{candidate_id}/review",
+            {**decision, "note": "edited from Current ontology"})
+        if status != 200:
+            return _redirect(datasette, home, error=result["error"]["message"])
+        return _redirect(datasette, home, note=(
+            f"Renamed to {new_name}." if op == "rename" else "Removed from the ontology."))
     if action == "reopen":
         status, result = await _call(
             datasette, request, "POST",
             f"/ontology/candidates/{candidate_id}/reopen",
             {"note": form.get("note") or None})
         if status != 200:
-            return _redirect(datasette, "/-/orpheus/ontology",
+            return _redirect(datasette, home,
                              error=result["error"]["message"])
-        return _redirect(datasette, "/-/orpheus/ontology",
+        return _redirect(datasette, home,
                          note=f"{result['type_id']}"
                               + (f".{result['property_id']}"
                                  if result.get("property_id") else "")
@@ -1346,15 +1486,89 @@ async def ontology_act(datasette, request):
          "accepted_as": (form.get("accepted_as") or "").strip() or None,
          "note": form.get("note") or None})
     if status != 200:
-        return _redirect(datasette, "/-/orpheus/ontology",
+        return _redirect(datasette, home,
                          error=result["error"]["message"])
-    return _redirect(datasette, "/-/orpheus/ontology",
+    return _redirect(datasette, home,
                      note=f"{result['type_id']}"
                           + (f".{result['property_id']}"
                              if result.get("property_id") else "")
                           + f" \u2014 {result['status']}"
                           + (f" as {result['accepted_as']}"
                              if result.get("accepted_as") else "") + ".")
+
+
+async def document_file_act(datasette, request):
+    """Move a document to another folder, or delete one nothing has been read from."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    document_id = request.url_vars["document_id"]
+    back = f"/-/orpheus/document/{document_id}"
+    if request.method != "POST":
+        return _redirect(datasette, back)
+    form = await request.post_vars()
+    if form.get("action") == "discard":
+        if not form.get("confirm"):
+            return _redirect(datasette, back, error="Tick the box to confirm the delete.")
+        status, result = await _call(datasette, request, "POST",
+                                     f"/documents/{document_id}/discard", {})
+        if status != 200:
+            return _redirect(datasette, back, error=result["error"]["message"])
+        return _redirect(datasette, "/-/orpheus", note="Deleted. Nothing had been read from it.")
+    status, result = await _call(datasette, request, "POST", f"/documents/{document_id}/move",
+                                 {"folder": form.get("folder") or "",
+                                  "from_folder": form.get("from_folder")})
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    where = result["folder"] or "the top level"
+    return _redirect(datasette, back, note=(f"Moved to {where}. Where it was found is kept below."
+                                            if result["moved"] else "Already there."))
+
+
+async def _ontology_choices(datasette, request) -> dict:
+    if not await _is_admin(datasette, request):
+        return {"ontology_types": [], "item_types": []}
+    _, listed = await _call(datasette, request, "GET", "/ontology/types")
+    return {"ontology_types": (listed or {}).get("types", []),
+            "item_types": (listed or {}).get("items", [])}
+
+
+async def ontology_mark(datasette, request):
+    """Add to the ontology from words marked on a document page."""
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    document_id = request.url_vars["document_id"]
+    back = f"/-/orpheus/document/{document_id}"
+    if request.method != "POST":
+        return _redirect(datasette, back)
+    form = await request.post_vars()
+    if form.get("kind") == "item":
+        status, result = await _call(
+            datasette, request, "POST", f"/documents/{document_id}/entities/add",
+            {"excerpt": form.get("excerpt"), "type_id": form.get("type_id"),
+             "name": form.get("name")})
+        if status != 200:
+            return _redirect(datasette, back, error=result["error"]["message"])
+        return _redirect(datasette, back, note=(
+            f"Recorded {result['name']} as a {result['type_id']} and made it a page."
+            if result["created"] else
+            f"Recorded {result['name']} as a {result['type_id']}, under its existing page."
+            if result["has_page"] else
+            f"Recorded {result['name']} as a {result['type_id']}."))
+    status, result = await _call(
+        datasette, request, "POST", f"/documents/{document_id}/ontology/add", {
+            "excerpt": form.get("excerpt"), "kind": form.get("kind"),
+            "name": form.get("name"), "type_id": form.get("type_id"),
+            "to_type_id": form.get("to_type_id"), "data_type": form.get("data_type"),
+            "accept": form.get("accept") != "0"})
+    if status != 200:
+        return _redirect(datasette, back, error=result["error"]["message"])
+    shape = result["shape"]
+    what = {"object_type": f"type {shape[1]}",
+            "property": f"field {shape[2]} of {shape[1]}",
+            "link_type": f"link {shape[2]} from {shape[1]} to {shape[3]}"}[shape[0]]
+    return _redirect(datasette, back, note=(
+        f"Added {what} to the ontology, with your marked words as its evidence."
+        if result["accepted"] else f"Proposed {what}; it is in the ontology queue."))
 
 
 async def redact_act(datasette, request):
@@ -1440,6 +1654,7 @@ async def wiki_act(datasette, request):
         "propose": ("POST", "/entities/propose", {}),
         "confirm": ("POST", f"/entities/{entity_id}/confirm", {"note": note}),
         "reject": ("POST", f"/entities/{entity_id}/reject", {"note": note}),
+        "delete": ("POST", f"/entities/{entity_id}/delete", {"note": note}),
         "rename": ("POST", f"/entities/{entity_id}/rename",
                    {"canonical_name": form.get("canonical_name"), "note": note}),
         "describe": ("POST", f"/entities/{entity_id}/describe",
@@ -1480,6 +1695,8 @@ async def wiki_act(datasette, request):
     status, result = await _call(datasette, request, method, path, body)
     if status != 200:
         return _redirect(datasette, back, error=result["error"]["message"])
+    if action == "delete":
+        return _redirect(datasette, "/-/orpheus/wiki", note="Page deleted.")
 
     if action == "create" and form.get("instance_id"):
         # Creating a page from the queue links the mention that prompted it,
@@ -1706,6 +1923,70 @@ async def settings_page(datasette, request):
     })
 
 
+async def upload_many(datasette, request):
+    """Add several files, or a whole folder, into one folder of the store.
+
+    Each file keeps the path the browser reports (`relpath`), under the folder
+    named on the form. Nothing is extracted here: a batch should not send a
+    thousand pages to a model on one click, so each document is processed from
+    its own page, where the AI choice and consent are shown.
+    """
+    if not request.actor:
+        return Response.text("Sign in to use Orpheus.", status=403)
+    if request.method != "POST":
+        return _redirect(datasette, "/-/orpheus")
+    max_bytes = int(_config(datasette).get("max_file_size", 50 * 1024 * 1024))
+    try:
+        form = await request.form(files=True, max_file_size=max_bytes)
+    except BadRequest as exc:
+        return _redirect(datasette, "/-/orpheus", error=f"Upload rejected: {exc}")
+    files = [f for f in form.getlist("file") if getattr(f, "filename", "")]
+    paths = form.getlist("relpath")
+    if not files:
+        return _redirect(datasette, "/-/orpheus", error="Choose some files or a folder.")
+    into = (form.get("folder") or "").strip().strip("/")
+    storage_root = _config(datasette).get("storage_root", "storage")
+    added = duplicates = 0
+    failed: list[str] = []
+    duplicate_notes: list[str] = []
+    for index, uploaded in enumerate(files):
+        label = (paths[index] if index < len(paths) and paths[index] else uploaded.filename)
+        label = (f"{into}/{label}" if into else label).replace("\\", "/")
+        with tempfile.TemporaryDirectory(prefix="orpheus-upload-") as handover:
+            tmp = Path(handover) / "upload"
+            tmp.write_bytes(await uploaded.read())
+            await uploaded.close()
+            status, document = await _call(datasette, request, "POST", "/documents", {
+                "path": str(tmp), "filename": Path(label).name,
+                "source_kind": "upload", "original_path": label,
+                "storage_root": storage_root})
+        if status != 200:
+            failed.append(f"{Path(label).name}: {document['error']['message']}")
+            continue
+        if document.get("duplicate"):
+            duplicates += 1
+            _, known = await _call(datasette, request, "GET",
+                                   f"/documents/{document['document_id']}")
+            places = sorted({(r["original_path"].rsplit("/", 1)[0] if "/" in r["original_path"]
+                              else "top level") for r in (known or {}).get("sources", [])
+                             if not r.get("moved_at") and r["original_path"] != label})
+            duplicate_notes.append(f"{Path(label).name} is already in "
+                                   + (", ".join(places) if places else "the store"))
+        else:
+            added += 1
+            await _call(datasette, request, "POST",
+                        f"/documents/{document['document_id']}/classify", {"tier": "local"})
+    top = (into or (label.split("/")[0] if "/" in label else "")) if files else ""
+    shown = "; ".join(duplicate_notes[:5]) + (f"; and {len(duplicate_notes) - 5} more"
+                                               if len(duplicate_notes) > 5 else "")
+    message = (f"Added {added} document(s)." + (" Open one to process it." if added else "")
+               + (f" Skipped {duplicates} already stored ({shown})." if duplicates else "")
+               + (" Failed: " + "; ".join(failed[:3]) if failed else ""))
+    return _redirect(datasette, "/-/orpheus",
+                     **({"folder": top} if top else {}),
+                     **({"error": message} if failed and not added else {"note": message}))
+
+
 async def upload(datasette, request):
     """Ingest a document, then classify and extract from it."""
     if not request.actor:
@@ -1767,7 +2048,10 @@ async def upload(datasette, request):
                        "source_kind": "upload",
                        # A label for where it came from. Cleaned by `sources`
                        # and never used as a path.
-                       "original_path": uploaded.filename}
+                       "original_path": (
+                           (form.get("folder") or "").strip().strip("/") + "/"
+                           + uploaded.filename) if (form.get("folder") or "").strip()
+                           else uploaded.filename}
         else:
             # Still supported: a watched drop-directory hands over a path rather
             # than pushing bytes through a browser.
@@ -1832,7 +2116,15 @@ async def document_page(datasette, request):
     text_status, text = await _call(datasette, request, "GET",
                                     f"/documents/{document_id}/text")
 
+    is_admin = await _is_admin(datasette, request)
+    types, named = [], []
+    if is_admin:
+        _, listed = await _call(datasette, request, "GET", "/ontology/types")
+        types = (listed or {}).get("types", [])
+        named = (listed or {}).get("items", [])
     return await _render(datasette, request, "orpheus_document.html", {
+        "is_admin": is_admin, "ontology_types": types, "item_types": named,
+        "all_folders": ((await _call(datasette, request, "GET", "/folders"))[1] or {}).get("folders", []),
         "pages": text["pages"] if text_status == 200 else [],
         # Pages that were read from an image, so a fact on one can be shown on it.
         "scanned": sorted(p["page_no"] for p in (text["pages"] if text_status == 200 else [])

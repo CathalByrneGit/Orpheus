@@ -14,16 +14,17 @@
   <div class="o-nav">
     <a href="{{ urls.path('/-/orpheus') }}"{% if here == urls.path('/-/orpheus') or '/orpheus/document/' in here or '/orpheus/read/' in here %} aria-current="page"{% endif %}>Documents</a>
     {{ item('/-/orpheus/review/queue', 'Review', '/-/orpheus/review') }}
-    {{ item('/-/orpheus/wiki', 'Wiki') }}
-    {{ item('/-/orpheus/calendar', 'Calendar') }}
+    {{ item('/-/orpheus/items', 'Items') }}
     {{ item('/-/orpheus/ontology', 'Ontology') }}
     <details class="o-more">
       <summary>More</summary>
       <div>
         <div class="o-sub"><span tabindex="0">Explore</span><div>
+          {{ item('/-/orpheus/wiki', 'Wiki') }}
           {{ item('/-/orpheus/network', 'Network') }}
           {{ item('/-/orpheus/map', 'Map') }}
           {{ item('/-/orpheus/questions', 'Questions') }}
+          {{ item('/-/orpheus/calendar', 'Calendar') }}
         </div></div>
         <div class="o-sub"><span tabindex="0">Quality</span><div>
           {{ item('/-/orpheus/lint', 'Lint') }}
@@ -37,12 +38,32 @@
         <a href="{{ urls.path('/-/') }}">Data (Datasette)</a>
       </div>
     </details>
-    {% if orpheus_chat %}{{ item('/-/agent', 'Chat') }}{% endif %}
     {{ item('/-/orpheus/settings', 'Settings') }}
   </div>
   <form class="o-search" role="search" action="{{ urls.path('/-/orpheus/search') }}">
     <input type="search" name="q" placeholder="Search  /" aria-label="Search" value="{{ results.q if results is defined else '' }}">
   </form>
+  <script>
+  // A form that takes a while says so, and cannot be sent twice.
+  document.addEventListener("submit", function (e) {
+    var form = e.target, label = form.dataset && form.dataset.busy;
+    if (!label || e.defaultPrevented) return;
+    var button = e.submitter || form.querySelector("button[type=submit]");
+    setTimeout(function () {
+      form.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      if (button) { button.classList.add("o-busy"); button.textContent = label; }
+    }, 0);
+  });
+  </script>
+  <script>
+  // A confirmation has done its job once read; errors stay until dealt with.
+  setTimeout(function () {
+    document.querySelectorAll(".orph .message-info").forEach(function (n) {
+      n.style.transition = "opacity .6s"; n.style.opacity = "0";
+      setTimeout(function () { n.remove(); }, 700);
+    });
+  }, 6000);
+  </script>
   <script>
   document.addEventListener("keydown", function (e) {
     if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -53,4 +74,5 @@
   </script>
   {% include "_app_menu.html" ignore missing %}
 </div>
+{% include "_assistant.html" %}
 {% endblock %}

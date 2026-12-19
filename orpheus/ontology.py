@@ -71,8 +71,11 @@ from .ingest import document_text
 from .population import confidence_for_alignment, page_offsets
 from .rubric import CANDIDATE_KINDS, CANDIDATE_STATUSES, RESERVED_PROPS
 from .store import Store
-from .utils import (NotFound, OrpheusError, NAME_STYLES, new_id, now,
+from .utils import (NotFound, OrpheusError, NAME_STYLES, naive_key, new_id, now,
                     require_choice, require_string)
+
+#: A person marked the evidence themselves.
+MANUAL_ENGINE = "manual"
 
 #: No model, no network, no gate. See the module docstring on why this leads.
 DEFAULT_ENGINE = "deterministic"
@@ -349,6 +352,7 @@ def _record(store: Store, survey_id: str, shape: tuple, proposal: dict,
             "property_id": property_id,
             "to_type_id": to_type_id,
             "data_type": proposal.get("data_type"),
+            "cardinality": proposal.get("cardinality"),
             "name_style": proposal.get("name_style"),
             "display_name": proposal.get("display_name"),
             "description": proposal.get("description"),
@@ -356,7 +360,8 @@ def _record(store: Store, survey_id: str, shape: tuple, proposal: dict,
             "n_documents": len(proposal["documents"]),
             "n_sampled": n_sampled,
             "engine": engine,
-            "source": "ai_cloud" if tier == "cloud" else "ai_local",
+            "source": ("manual" if engine == MANUAL_ENGINE
+                       else "ai_cloud" if tier == "cloud" else "ai_local"),
             "status": "proposed",
             "accepted_as": None,
             "created_at": now(),
@@ -1162,6 +1167,19 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
             "source": {"column": property_id},
         })
 
+    # A type whose survey said its names normalise in some style is a kind of
+    # thing that is called something. Without a `name` there is nowhere to keep
+    # what it is called, nothing to group or list it by, and no wiki page, so
+    # it is added rather than waiting for somebody to accept a property
+    # whose name happens to be `name`.
+    for original, obj in objects.items():
+        if styles.get(original) in NAME_STYLES and not any(
+                p["id"] == "name" for p in obj["properties"]):
+            obj["properties"].append({
+                "id": "name", "type": "string", "nullable": True,
+                "display": {"name": "Name", "description": f"What this {obj['id']} is called."},
+                "source": {"column": "name"}})
+
     links = []
     for row in accepted:
         if row["kind"] != "link_type":
@@ -1173,11 +1191,29 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
                 "accepted — so it is not in the bundle.")
             continue
         from_obj, to_obj = objects[row["type_id"]], objects[row["to_type_id"]]
+        link_id = row["accepted_as"] or row["property_id"]
+        display = {"name": row["display_name"] or row["property_id"],
+                   "description": row["description"] or ""}
+        if row["cardinality"] == "one":
+            # Each `from` has a single `to` (an email's sender): the key lives on
+            # the `from` side and points at the other one's instance_id. Named
+            # after the link, so two links to the same type do not collide.
+            key = property_id_for(link_id) + "_instance_id"
+            if not any(p["id"] == key for p in from_obj["properties"]):
+                from_obj["properties"].append({
+                    "id": key, "type": "string", "nullable": True,
+                    "display": {"name": f"{link_id}", "description":
+                                f"The {to_obj['id']} this {from_obj['id']} {link_id}."},
+                    "source": {"column": key}})
+            links.append({"id": link_id, "from": from_obj["id"], "to": to_obj["id"],
+                          "display": display, "cardinality": "many-to-one",
+                          "join": {"fromKeys": [key], "toKeys": ["instance_id"]}})
+            continue
         # A link needs a column to join on, and no survey proposes one: the
         # documents say a condition belongs to an application, not that the
         # condition row carries the application's key. So the foreign key is
         # added here, named after the type it points at, exactly as the
-        # hand-written bundles name theirs.
+        # hand-written bundles name theirs. (One `from` has several `to`.)
         key = property_id_for(from_obj["id"]) + "_instance_id"
         if not any(p["id"] == key for p in to_obj["properties"]):
             to_obj["properties"].append({
@@ -1187,11 +1223,8 @@ def draft_bundle(store: Store, bundle_id: str, bundle_version: str = "0.1.0",
                                            "to."},
                 "source": {"column": key}})
         links.append({
-            "id": row["accepted_as"] or row["property_id"],
-            "from": from_obj["id"], "to": to_obj["id"],
-            "display": {"name": row["display_name"] or row["property_id"],
-                        "description": row["description"] or ""},
-            "cardinality": "one-to-many",
+            "id": link_id, "from": from_obj["id"], "to": to_obj["id"],
+            "display": display, "cardinality": "one-to-many",
             "join": {"fromKeys": ["instance_id"], "toKeys": [key]},
         })
 
@@ -1313,3 +1346,174 @@ def assemble_bundle(objects: dict[str, dict], links: list[dict],
         "problems": problems,
         "valid": not problems,
     }
+
+
+def add_by_hand(store: Store, document_id: str, excerpt: str, kind: str,
+                name: str, actor_id: str, type_id: str | None = None,
+                to_type_id: str | None = None, data_type: str | None = None,
+                description: str | None = None, accept: bool = True,
+                cardinality: str | None = None) -> dict:
+    """Add one shape to the ontology from words a person marked in a document.
+
+    The manual way in, for when no model is set or a model missed something. It
+    goes through the same queue and keeps the same evidence as a survey's
+    proposals: the marked words must really be in the document (located by
+    `align`, not trusted), and they become the candidate's quotation. A person
+    marking text and naming it has made the decision, so by default it is also
+    accepted; `accept=False` leaves it in the queue like any other proposal.
+
+    `kind` is `object_type` (name is the type), `property` (name is the field,
+    `type_id` the type it belongs to) or `link_type` (name is the link, from
+    `type_id` to `to_type_id`).
+    """
+    store.assert_writable()
+    require_string(actor_id, "actor_id")
+    require_choice(kind, CANDIDATE_KINDS, "kind")
+    quote = (excerpt or "").strip()
+    located = None
+    if document_id:
+        if not quote:
+            raise OrpheusError("Mark some text in the document to use as the evidence.")
+        text = document_text(store, document_id)
+        if not text:
+            raise OrpheusError(f"Document {document_id} has no text to mark.")
+        located = _evidence(document_id, text, quote, page_offsets(store, document_id))
+        if located["char_start"] is None:
+            raise OrpheusError("That text was not found in the document, so it cannot "
+                               "be used as evidence. Mark it again from the page.")
+    # With no document there is no quotation: a person naming a shape outright
+    # is the whole of its support, and the candidate says so.
+
+    if kind == "object_type":
+        shape_name = _identifier(name, style="type")
+        shape = ("object_type", shape_name, None, None)
+    else:
+        owner = _identifier(type_id, style="type")
+        if not owner:
+            raise OrpheusError("Say which type this belongs to.")
+        shape_name = _identifier(name, style="property")
+        if kind == "property":
+            if shape_name in RESERVED_PROPS:
+                raise OrpheusError(f"{shape_name!r} is reserved; choose another name.")
+            shape = ("property", owner, shape_name, None)
+        else:
+            target = _identifier(to_type_id, style="type")
+            if not target:
+                raise OrpheusError("Say which type the link points to.")
+            shape = ("link_type", owner, shape_name, target)
+    if not shape_name:
+        raise OrpheusError(f"{name!r} does not reduce to a usable name.")
+
+    proposal = {
+        "documents": [document_id] if located else [], "evidence": [located] if located else [],
+        "data_type": _data_type(data_type) if kind == "property" else None,
+        "cardinality": ("one" if cardinality == "one" else "many") if kind == "link_type" else None,
+        "display_name": name.strip(), "description": description or None,
+        "rationale": ("Marked by hand in the document." if located
+                      else "Added by hand, with no document quoted."),
+    }
+    survey_id = new_id("man")
+    candidate_id = _record(store, survey_id, shape, proposal, 1,
+                           MANUAL_ENGINE, "local", actor_id)
+    if candidate_id is None:
+        raise OrpheusError("That has already been decided in the ontology queue.")
+    result = {"candidate_id": candidate_id, "shape": list(shape), "accepted": False}
+    if accept:
+        review_candidate(store, candidate_id, "accepted", actor_id,
+                         note="added by hand" + (" from a document" if located else ""))
+        result["accepted"] = True
+    result["candidate"] = get_candidate(store, candidate_id)
+    return result
+
+
+def type_names(store: Store) -> list[str]:
+    """Types a property or link can belong to: the active ontology's, plus any accepted."""
+    from . import bundle as bundle_mod
+    names: set[str] = set()
+    active = bundle_mod.active(store)
+    for obj in (active or {}).get("objects", []):
+        if obj.get("id"):
+            names.add(obj["id"])
+    for row in store.query(
+            "SELECT type_id, accepted_as FROM ontology_candidates "
+            "WHERE kind = 'object_type' AND status IN ('accepted', 'amended')"):
+        names.add(row["accepted_as"] or row["type_id"])
+    return sorted(names)
+
+
+#: The placeholder every new store starts with ("the ontology has not been
+#: decided"). Nobody chose it, so accepting replaces it.
+PLACEHOLDER_BUNDLE_ID = "starter"
+
+#: The ontology that accepting keeps up to date. Any other active bundle was
+#: put there by someone on purpose and is left alone.
+SYNCED_BUNDLE_ID = "ontology"
+
+
+def sync_accepted(store: Store, actor_id: str) -> dict:
+    """Make what was accepted the active ontology, so accepting is enough.
+
+    Accepting is the decision; this is its consequence. It redrafts the bundle
+    from every accepted candidate and registers it (additive: tables and columns
+    are added, nothing is dropped). It never replaces an ontology it did not
+    make: if some other bundle is active, accepted items wait, and installing
+    over it stays a separate, confirmed act.
+    """
+    from . import bundle as bundle_mod
+    active = bundle_mod.active(store)
+    if active and active.get("bundleId") not in (SYNCED_BUNDLE_ID, PLACEHOLDER_BUNDLE_ID):
+        return {"synced": False, "reason": "another ontology is active"}
+    if not store.scalar("SELECT COUNT(*) FROM ontology_candidates WHERE kind = "
+                        "'object_type' AND status IN ('accepted', 'amended')"):
+        return {"synced": False, "reason": "no type accepted yet"}
+    kept = {}
+    if active and active.get("bundleId") == SYNCED_BUNDLE_ID:
+        kept = {"document_types": active.get("documentTypes"),
+                "bundle_version": active.get("bundleVersion") or "0.1.0"}
+    drafted = draft_bundle(store, SYNCED_BUNDLE_ID, name="Ontology", **kept)
+    if drafted["problems"]:
+        return {"synced": False, "reason": "; ".join(drafted["problems"])}
+    bundle_mod.register(store, drafted["bundle"], actor_id=actor_id, activate=True)
+    named = backfill_names(store)
+    return {"synced": True, "bundle_id": SYNCED_BUNDLE_ID,
+            "object_types": drafted["object_types"], "names_filled": named}
+
+
+def backfill_names(store: Store) -> int:
+    """Give rows recorded before their type had a `name` the name they were
+    recorded under: the quotation they were read from.
+
+    A row made from a suggestion or a marked passage has always carried that
+    text as its evidence; the type just had nowhere to keep it as a value. Only
+    rows with no name are touched, and only a name that is still the text of
+    their evidence, so nobody's later correction is overwritten.
+    """
+    from . import bundle as bundle_mod
+    bundle = bundle_mod.active(store)
+    if not bundle:
+        return 0
+    filled = 0
+    for obj in bundle_mod.managed_object_types(bundle):
+        table = bundle_mod.table_name(obj)
+        if not table or not store.table_exists(table):
+            continue
+        columns = store.columns(table)
+        if "name" not in columns:
+            continue
+        style = bundle_mod.name_style(obj)
+        for row in store.query(
+                f'SELECT i.instance_id, ('
+                f'SELECT excerpt FROM provenance p WHERE p.instance_id = i.instance_id '
+                f'ORDER BY p.confidence DESC, p.rowid LIMIT 1) AS excerpt '
+                f'FROM "{table}" i WHERE i.name IS NULL OR i.name = \'\''):
+            text = " ".join((row["excerpt"] or "").split())
+            if not text or len(text) > 120:
+                continue          # a long excerpt is a sentence, not a name
+            sets, params = ["name = ?"], [text]
+            if "naive_key" in columns:
+                sets.append("naive_key = ?")
+                params.append(naive_key(text, style))
+            store.execute(f'UPDATE "{table}" SET {", ".join(sets)} WHERE instance_id = ?',
+                          (*params, row["instance_id"]))
+            filled += 1
+    return filled

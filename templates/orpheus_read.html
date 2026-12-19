@@ -12,7 +12,9 @@
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
 <h1>Process: page {{ page.page_no }} of {{ document.n_pages }}</h1>
-<p class="o-todo"><span>Anything proposed here is a suggestion until someone reviews it.</span> <a class="button primary" href="{{ urls.path('/-/orpheus/review/queue') }}?document_id={{ document.document_id }}">Review this document</a></p>
+{% if progress.n_accepted %}
+<p class="o-todo"><span><b>{{ progress.n_accepted }} recorded from this document.</b></span> <a class="button" href="{{ urls.path('/-/orpheus/document/' + document.document_id) }}">See them</a></p>
+{% endif %}
 
 <p class="muted">{{ progress.note }}</p>
 
@@ -33,7 +35,8 @@
   {# The page itself. Everything offered on the right points into this. #}
   <div style="flex:1 1 24em;min-width:20em">
     <h2>The page</h2>
-    <div style="border:1px solid #ddd;padding:1em;white-space:pre-wrap;line-height:1.5;max-height:34em;overflow:auto">{{ page.text }}</div>
+    <div id="o-page-text" style="border:1px solid #ddd;padding:1em;white-space:pre-wrap;line-height:1.5;max-height:34em;overflow:auto">{{ page.text }}</div>
+    {% if is_admin %}<p class="faint">Select words to add them to the ontology, or as an entity.</p>{% endif %}
   </div>
 
   {# The right column is where the machine offers something about this page.
@@ -44,173 +47,40 @@
      you stop reading. #}
   <div style="flex:1 1 30em;min-width:22em">
 
-    {% if agent_available %}
-    <h2 style="margin-top:0">Ask about this page</h2>
-    {% endif %}
-
-    {% if agent_available %}
-    <div id="panel-ask">
-    {# ------------------------------------------------------------------ #}
-    {# Ask about this page. The chat is datasette-agent's own conversation #}
-    {# view in a frame, so streaming, tool rendering and the approval      #}
-    {# prompt it raises before a write are its code and not a second       #}
-    {# implementation of them here. What this page adds is the one thing   #}
-    {# that view cannot know: which document and page you are looking at.  #}
-    {# ------------------------------------------------------------------ #}
-      <details class="why"><summary>How does the chat work?</summary>
-<p>The chat is told which document and page you are on, and answers through
-        the Orpheus tools, so what comes back carries its source and whether
-        anybody has checked it. It can record something extraction missed, and
-        will ask you before it does.</p>
-</details>
-
-      <form id="orpheus-ask" style="display:flex;gap:.5em;flex-wrap:wrap">
-        <input id="orpheus-ask-text" type="text" style="flex:1 1 26em;min-width:16em"
-               placeholder="Is this person already in the store? Who signed this?">
-        <button type="submit">Ask</button>
-        <button type="button" id="orpheus-ask-reset" hidden>New chat</button>
-      </form>
-      <p id="orpheus-ask-error" class="message-error" hidden></p>
-
-      <iframe id="orpheus-chat" title="Chat about this page" hidden style="width:100%;height:34em;border:1px solid #ddd;margin-top:1em"></iframe>
-    <script>
-    (function () {
-      const form = document.getElementById("orpheus-ask");
-      const input = document.getElementById("orpheus-ask-text");
-      const frame = document.getElementById("orpheus-chat");
-      const reset = document.getElementById("orpheus-ask-reset");
-      const error = document.getElementById("orpheus-ask-error");
-
-      // Keyed by page: moving to the next passage is a different conversation,
-      // because the context that was seeded into the first one no longer holds.
-      window.CHAT_KEY = "orpheus_chat_{{ document.document_id }}_{{ page.page_no }}";
-
-      // tojson, not bare interpolation: a filename or a passage carrying a quote
-      // would otherwise end the JS string it is pasted into.
-      const documentId = {{ document.document_id | tojson }};
-      const filename = {{ document.filename | tojson }};
-      const pageNo = {{ page.page_no | tojson }};
-      const nPages = {{ document.n_pages | tojson }};
-      const passage = {{ chat_passage.text | tojson }};
-      const truncated = {{ chat_passage.truncated | tojson }};
-
-      const context =
-        "I am reading a document in this Orpheus store and have a question about " +
-        "the page in front of me.\n\n" +
-        "document_id: " + documentId + "\n" +
-        "filename: " + filename + "\n" +
-        "page_no: " + pageNo + " of " + nPages + "\n\n" +
-        "The page reads:\n---\n" + passage + "\n---\n" +
-        (truncated
-          ? "That is the start of the page and not all of it. Call " +
-            "orpheus_passage for the rest before quoting from it.\n\n"
-          : "\n") +
-        // The distinction the whole store turns on, and the one a pasted passage
-        // is most likely to blur: this text is the document, not the store. Having
-        // read that a person signed here says nothing about whether anybody has
-        // checked that the store holds them, which is the question being asked.
-        "That text is the document itself, so a quote taken from it is verbatim — " +
-        "which is what orpheus_record needs. It is not the store. What the store " +
-        "holds about anything named here, and whether a person has confirmed it, " +
-        "comes from the orpheus_* tools; use them rather than sql_query, which " +
-        "returns values without the review state that qualifies them. Say for " +
-        "anything you report whether a person has confirmed it, and do not report " +
-        "something as held by the store when all you have is this passage.\n\n" +
-        "My question: ";
-
-      const existing = sessionStorage.getItem(window.CHAT_KEY);
-      if (existing) {
-        frame.src = "/-/agent/" + existing;
-        frame.hidden = false;
-        reset.hidden = false;
-      }
-
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const question = input.value.trim();
-        if (!question) return;
-        const button = form.querySelector("button[type=submit]");
-        button.disabled = true;
-        error.hidden = true;
-
-        try {
-          const message = context + question;
-          const response = await fetch("/-/agent/api/conversations", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({message: message}),
-          });
-          if (!response.ok) throw new Error("could not start a chat (" + response.status + ")");
-          const data = await response.json();
-          // How datasette-agent's own index hands the first message over: the
-          // conversation view picks this up on load and sends it.
-          sessionStorage.setItem("agent_pending_message", message);
-          sessionStorage.setItem(window.CHAT_KEY, data.conversation_id);
-          frame.src = "/-/agent/" + data.conversation_id;
-          frame.hidden = false;
-          reset.hidden = false;
-          input.value = "";
-        } catch (failed) {
-          error.textContent = failed.message;
-          error.hidden = false;
-        } finally {
-          button.disabled = false;
-        }
-      });
-
-      reset.addEventListener("click", () => {
-        sessionStorage.removeItem(window.CHAT_KEY);
-        frame.hidden = true;
-        frame.removeAttribute("src");
-        reset.hidden = true;
-      });
-    })();
-    </script>
-    </div>
-    {% endif %}
-
-    {% if agent_available %}
-    <h2 style="margin-top:1.5em;border-top:1px solid #ddd;padding-top:1em">
-      Outstanding on this page</h2>
-    <details class="why"><summary>Why?</summary>
-<p>Offers nobody has settled — from the
-    pattern pass or from the chat, which now share one queue. They keep across
-    sessions, so they are here rather than only in a conversation.</p>
-</details>
-    {% endif %}
     <div id="panel-record">
-        {% if not agent_available %}<h2>Worth recording?</h2>{% endif %}
+        <h2>Worth recording?</h2>
 
         {% if not page.has_been_read %}
         <p class="muted">Nobody has read this page with the machine yet.</p>
         {% endif %}
 
-        <form action="{{ urls.path('/-/orpheus/read/act') }}" method="post" style="margin-bottom:1em">
+        <form action="{{ urls.path('/-/orpheus/read/act') }}" method="post" style="margin-bottom:1em" data-busy="Reading">
           <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
           <input type="hidden" name="action" value="read">
           <input type="hidden" name="document_id" value="{{ document.document_id }}">
           <input type="hidden" name="page_no" value="{{ page.page_no }}">
-          <button type="submit">{% if page.has_been_read %}Look again{% else %}Read this page{% endif %}</button>
-          {% if ai.enabled and ai.model %}
-          <label style="margin-left:.5em">
-            <select name="engine">
-              <option value="deterministic">Patterns only &mdash; instant, nothing sent</option>
+          <div class="o-readbar">
+            <button type="submit" class="primary">{% if page.has_been_read %}Look again{% else %}Read this page{% endif %}</button>
+            {% if ai.enabled and ai.model %}
+            <select name="engine" id="o-engine" aria-label="Read with">
+              <option value="deterministic">Patterns only &mdash; nothing sent</option>
               <option value="ai"{% if ai.where == "local" %} selected{% endif %}>{{ ai.model }} &mdash; {{ "runs here" if ai.where == "local" else "off-premise" }}</option>
             </select>
-          </label>
-          {% if ai.where == "cloud" and ai.allowed %}
-          <label style="margin-left:.5em"><input type="checkbox" name="cloud_opt_in"> Send this page to {{ ai.provider or "the provider" }}</label>
-          {% elif ai.where == "cloud" %}
-          <span class="muted">Sending off-premise is not allowed in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>.</span>
-          {% endif %}
-          {% else %}
-          <input type="hidden" name="engine" value="deterministic">
-          <span class="muted">Patterns only.{% if not ai.enabled %} AI is off.{% else %} No model is set.{% endif %} <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a></span>
-          {% endif %}
-          <label style="margin-left:.5em">
-            <input type="checkbox" name="with_context" value="1">
-            with the rest of the document behind it
-          </label>
+            {% else %}
+            <input type="hidden" name="engine" value="deterministic">
+            <span class="muted">Patterns only.{% if not ai.enabled %} AI is off.{% else %} No model is set.{% endif %} <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a></span>
+            {% endif %}
+          </div>
+          <div class="o-readopts">
+            {% if ai.enabled and ai.model and ai.where == "cloud" %}
+              {% if ai.allowed %}
+              <label class="o-check" id="o-consent" hidden><input type="checkbox" name="cloud_opt_in"> Send this page to {{ ai.provider or "the provider" }}</label>
+              {% else %}
+              <span class="muted" id="o-consent" hidden>Sending off-premise is not allowed in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>.</span>
+              {% endif %}
+            {% endif %}
+            <label class="o-check"><input type="checkbox" name="with_context" value="1"> Include the rest of the document</label>
+          </div>
           <details class="why"><summary>Does this send anything off-site?</summary>
 <p>Patterns send nothing. A model runs here if it is local; an off-premise
           one receives the page, and only when you tick the box.</p>
@@ -281,4 +151,13 @@
 
 
 <p class="muted">Nothing is stored until you record it.</p>
+{% set pick_source = "o-page-text" %}{% include "_pick.html" %}
+<script>
+(function () {
+  var engine = document.getElementById("o-engine"), consent = document.getElementById("o-consent");
+  if (!engine || !consent) return;
+  function sync() { consent.hidden = engine.value !== "ai"; }
+  engine.addEventListener("change", sync); sync();
+})();
+</script>
 {% endblock %}

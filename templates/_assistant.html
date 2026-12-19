@@ -1,0 +1,107 @@
+{# The assistant drawer: commands that always work, and a chat when a model is set. #}
+{%- set _doc = document if document is defined and document and document.document_id is defined else None -%}
+{%- set _ai = ai if ai is defined else None -%}
+<button type="button" class="o-asst-toggle" id="o-asst-toggle" aria-controls="o-asst">Assistant</button>
+<aside class="o-asst" id="o-asst" hidden aria-label="Assistant">
+  <div class="o-asst-head"><b>Assistant</b>
+    <button type="button" id="o-asst-close" aria-label="Close">&times;</button></div>
+
+  <div class="o-asst-cmds" id="o-asst-cmds">
+    {% macro cmd(label, hint, url=None, action=None, fields=None, confirm=False) -%}
+    <div class="o-cmd" data-name="{{ label|lower }} {{ hint|lower }}">
+      {% if action %}
+      <form action="{{ urls.path(action) }}" method="post">
+        <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+        {% for k, v in (fields or {}).items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        <button type="submit"><b>{{ label }}</b><span>{{ hint }}</span></button>
+      </form>
+      {% else %}
+      <a href="{{ urls.path(url) if url.startswith('/-/') else url }}"><b>{{ label }}</b><span>{{ hint }}</span></a>
+      {% endif %}
+    </div>
+    {%- endmacro %}
+
+    {% if '/orpheus/ontology' in here %}
+      <p class="o-asst-ctx">Ontology</p>
+      {{ cmd("Survey with patterns", "Instant. Nothing is sent anywhere.", action="/-/orpheus/ontology/act", fields={"action": "survey", "engine": "deterministic"}) }}
+      {% if _ai and _ai.enabled and _ai.model and _ai.where == "local" %}
+      {{ cmd("Survey with " ~ _ai.model, "Runs on this machine.", action="/-/orpheus/ontology/act", fields={"action": "survey", "engine": "ai"}) }}
+      {% elif _ai and _ai.enabled and _ai.model %}
+      {{ cmd("Survey with " ~ _ai.model, "Off-premise: use the form on this page, where you give consent.", url="#") }}
+      {% endif %}
+      {{ cmd("Review suggestions", "Accept, rename or reject what was proposed.", url="/-/orpheus/ontology?tab=proposed") }}
+      {{ cmd("See what is accepted", "The ontology so far.", url="/-/orpheus/ontology?tab=current") }}
+      {{ cmd("Add by hand", "Open a document and select words.", url="/-/orpheus") }}
+    {% elif '/orpheus/wiki' in here %}
+      <p class="o-asst-ctx">Pages</p>
+      {{ cmd("Propose pages", "From mentions that no page owns yet.", action="/-/orpheus/wiki/act", fields={"action": "propose"}) }}
+      {{ cmd("Pages to confirm", "The wiki queue.", url="/-/orpheus/wiki/queue") }}
+      {{ cmd("Add a page by hand", "Open a document and select a name.", url="/-/orpheus") }}
+      {{ cmd("Domains", "Who looks after which pages.", url="/-/orpheus/domains") }}
+    {% elif _doc %}
+      <p class="o-asst-ctx">{{ _doc.filename }}</p>
+      {{ cmd("Process page by page", "Patterns or the model, one page at a time.", url="/-/orpheus/read/" ~ _doc.document_id) }}
+      {{ cmd("Review its facts", "What was extracted from this document.", url="/-/orpheus/review/queue?document_id=" ~ _doc.document_id) }}
+      {{ cmd("Add an entity", "Select the words in the text, then say what it is.", url="#") }}
+      {{ cmd("Ontology", "Settle what kinds of thing there are.", url="/-/orpheus/ontology") }}
+    {% else %}
+      <p class="o-asst-ctx">Orpheus</p>
+      {{ cmd("Add a document", "On the Documents page.", url="/-/orpheus") }}
+      {{ cmd("Ontology", "What these documents are about.", url="/-/orpheus/ontology") }}
+      {{ cmd("Review queue", "Facts waiting for a person.", url="/-/orpheus/review/queue") }}
+      {{ cmd("Pages", "Entities and their evidence.", url="/-/orpheus/wiki") }}
+    {% endif %}
+  </div>
+
+  <form id="o-asst-form" class="o-asst-ask">
+    <input type="text" id="o-asst-input" autocomplete="off"
+           placeholder="{% if orpheus_chat %}Ask, or type / to find a command{% else %}Type / to find a command{% endif %}">
+    {% if orpheus_chat %}<button type="submit">Ask</button>{% endif %}
+  </form>
+  {% if not orpheus_chat %}
+  <p class="faint o-asst-note">No chat model is set, so the commands above are all there is. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
+  {% endif %}
+</aside>
+<script>
+(function () {
+  var panel = document.getElementById("o-asst"), toggle = document.getElementById("o-asst-toggle");
+  var open = sessionStorage.getItem("o_asst_open") === "1";
+  function show(on) { panel.hidden = !on; toggle.hidden = on; sessionStorage.setItem("o_asst_open", on ? "1" : "0"); }
+  show(open);
+  toggle.addEventListener("click", function () { show(true); document.getElementById("o-asst-input").focus(); });
+  document.getElementById("o-asst-close").addEventListener("click", function () { show(false); });
+
+  var input = document.getElementById("o-asst-input"), cmds = document.querySelectorAll("#o-asst-cmds .o-cmd");
+  input.addEventListener("input", function () {
+    var q = input.value.charAt(0) === "/" ? input.value.slice(1).toLowerCase().trim() : "";
+    cmds.forEach(function (c) { c.hidden = !!q && c.dataset.name.indexOf(q) < 0; });
+  });
+
+  {% if orpheus_chat %}
+  var where = {{ ("The person is on the Orpheus page " ~ here ~ (" for document " ~ _doc.document_id ~ " (" ~ _doc.filename ~ ")" ~ (", page " ~ page.page_no if page is defined and page and page.page_no is defined else "") if _doc else "") ~ ". ") | tojson }};
+  document.getElementById("o-asst-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var text = input.value.trim();
+    if (!text || text.charAt(0) === "/") return;
+    var button = this.querySelector("button[type=submit]");
+    button.disabled = true; button.classList.add("o-busy"); button.textContent = "Starting";
+    var message = where + "Use the orpheus_* tools, say what a person has and has not confirmed, " +
+      "and ask before changing anything.\n\nRequest: " + text;
+    try {
+      var r = await fetch("/-/agent/api/conversations", {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: message})});
+      if (!r.ok) throw new Error(r.status);
+      var data = await r.json();
+      // The conversation view picks this up on load and sends it.
+      sessionStorage.setItem("agent_pending_message", message);
+      location.href = "/-/agent/" + data.conversation_id;
+    } catch (err) {
+      button.disabled = false; button.classList.remove("o-busy"); button.textContent = "Ask";
+      alert("Could not start a chat (" + err.message + ").");
+    }
+  });
+  {% else %}
+  document.getElementById("o-asst-form").addEventListener("submit", function (e) { e.preventDefault(); });
+  {% endif %}
+})();
+</script>

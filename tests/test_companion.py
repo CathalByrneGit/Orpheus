@@ -551,3 +551,15 @@ def test_the_number_reported_is_the_number_in_the_store(reading, spy_engine):
     assert reading.scalar(
         "SELECT n_suggested FROM reading_passages WHERE document_id = 'doc_1' "
         "AND page_no = 2 AND engine = 'spy'") == 3
+
+
+def test_offered_suggestions_are_cards_in_the_review_queue(reading):
+    from orpheus import review
+    read_passage(reading, "doc_1", 1, actor_id="act_a")
+    queue = review.review_queue(reading, actor={"is_admin": True})
+    cards = [c for c in queue["cards"] if c["kind"] == "suggestion"]
+    assert cards and queue["n_offered"] == len(cards) + 0 or queue["n_offered"] >= len(cards)
+    card = cards[0]
+    accept_suggestion(reading, card["suggestion_id"], "act_a")
+    again = review.review_queue(reading, actor={"is_admin": True})
+    assert card["suggestion_id"] not in {c.get("suggestion_id") for c in again["cards"]}

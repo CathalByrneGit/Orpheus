@@ -1154,6 +1154,24 @@ MIGRATIONS: list[dict] = [
             "ALTER TABLE document_pages ADD COLUMN layout_json TEXT",
         ],
     },
+    {
+        "version": 23,
+        "name": "source_moved",
+        # A person filed the document somewhere else. The path it was found at
+        # stays as history; it just stops counting toward folders.
+        "statements": [
+            "ALTER TABLE document_sources ADD COLUMN moved_at TEXT",
+        ],
+    },
+    {
+        "version": 24,
+        "name": "link_cardinality",
+        # `one`: each thing on the "from" side has a single one on the "to" side
+        # (an email's sender). `many`, or empty for older rows: it can have several.
+        "statements": [
+            "ALTER TABLE ontology_candidates ADD COLUMN cardinality TEXT",
+        ],
+    },
 ]
 
 

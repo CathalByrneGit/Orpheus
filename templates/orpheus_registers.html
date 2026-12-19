@@ -15,6 +15,24 @@
   same organisation. {{ reading }}</p>
 </details>
 
+{% if is_admin %}
+<details class="o-add o-inline">
+  <summary class="button primary">Add reference data</summary>
+  <form action="{{ urls.path('/-/orpheus/registers/add') }}" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <label class="o-drop"><input type="file" name="file" accept=".csv,text/csv" required>
+      <span class="faint">A CSV with a header row</span></label>
+    <label>Name <input type="text" name="name" placeholder="Companies House extract"></label>
+    <label>Of <input type="text" name="type_id" placeholder="Company"></label>
+    <details class="why"><summary>Columns</summary>
+      <label>Name column <input type="text" name="name_column" placeholder="guessed if blank"></label>
+      <label>Identifier column <input type="text" name="identifier_column" placeholder="guessed if blank"></label>
+    </details>
+    <button type="submit" class="primary">Add</button>
+  </form>
+</details>
+{% endif %}
+
 <table style="width:100%;border-collapse:collapse">
   <tr style="border-bottom:1px solid #ddd">
     <th>Register</th><th>State</th><th>Rows</th><th></th></tr>
@@ -29,7 +47,7 @@
   </tr>
   {% else %}
   <tr><td class="muted" colspan="4" style="padding:.6em 0">
-    No registers. <code>orpheus register --add file.csv</code>.</td></tr>
+    No registers yet.</td></tr>
   {% endfor %}
 </table>
 

@@ -338,3 +338,76 @@ def test_the_tree_opens_only_along_the_current_path(tree, call):
     assert out["n_all"] == 4
     status, top = call("admin", "GET", "/documents", {})
     assert [t["path"] for t in top["tree"]] == ["contracts"]
+
+
+# -- moving and deleting --------------------------------------------------------
+
+def _doc(store, tmp_path, name, text, folder=None):
+    from orpheus.ingest import ingest
+    if not store.scalar("SELECT 1 FROM actors WHERE actor_id = 'act_a'"):
+        create_actor(store, "Ada", actor_id="act_a", is_admin=True)
+    f = tmp_path / name
+    f.write_text(text)
+    return ingest(store, f, actor_id="act_a", storage_root=tmp_path / "st",
+                  original_path=f"{folder}/{name}" if folder else None)["document_id"]
+
+
+def test_a_moved_document_leaves_its_old_folder_but_keeps_the_history(store, tmp_path):
+    from orpheus import sources
+    d = _doc(store, tmp_path, "a.txt", "alpha", folder="inbox")
+    sources.move_document(store, d, "FBI/2016", "act_a")
+    ids = {d}
+    assert sources.documents_directly_in(store, "FBI/2016", ids) == {d}
+    assert sources.documents_directly_in(store, "inbox", ids) == set()
+    shown = sources.sources_for(store, d)
+    assert {r["original_path"]: bool(r["moved_at"]) for r in shown} == {
+        "inbox/a.txt": True, "FBI/2016/a.txt": False}
+    sources.move_document(store, d, "inbox", "act_a")          # and back again
+    assert sources.documents_directly_in(store, "inbox", ids) == {d}
+
+
+def test_a_document_with_no_place_can_be_given_one(store, tmp_path):
+    from orpheus import sources
+    d = _doc(store, tmp_path, "b.txt", "beta")
+    sources.move_document(store, d, "Loose", "act_a")
+    assert sources.documents_directly_in(store, "Loose", {d}) == {d}
+
+
+def test_an_untouched_document_can_be_deleted_and_a_processed_one_cannot(store, tmp_path):
+    from orpheus import redact
+    from orpheus.utils import OrpheusError
+    from orpheus.ingest import ingest
+    import pytest
+    d = _doc(store, tmp_path, "c.txt", "gamma", folder="x")
+    path = store.scalar("SELECT storage_path FROM documents WHERE document_id = ?", (d,))
+    assert redact.why_not_discardable(store, d) is None
+    redact.discard_document(store, d, actor_id="act_a")
+    assert store.scalar("SELECT COUNT(*) FROM documents WHERE document_id = ?", (d,)) == 0
+    assert store.scalar("SELECT COUNT(*) FROM document_sources WHERE document_id = ?", (d,)) == 0
+    import os
+    assert not path or not os.path.exists(path)
+    # The same bytes can be added again afterwards.
+    again = _doc(store, tmp_path, "c.txt", "gamma")
+    assert again
+    store.execute("INSERT INTO extraction_runs (run_id, document_id, tier, status, started_at) "
+                  "VALUES ('run1', ?, 'local', 'ok', '2026-01-01')", (again,))
+    with pytest.raises(OrpheusError, match="processed"):
+        redact.discard_document(store, again, actor_id="act_a")
+    assert store.scalar("SELECT COUNT(*) FROM documents WHERE document_id = ?", (again,)) == 1
+
+
+def test_offers_nobody_acted_on_do_not_stop_a_delete(store, tmp_path):
+    import pytest
+    from orpheus import redact
+    from orpheus.utils import OrpheusError
+    d = _doc(store, tmp_path, "e.txt", "epsilon")
+    store.execute("INSERT INTO suggestions (suggestion_id, document_id, page_no, type_id, engine, "
+                  "source, confidence, fingerprint, status, suggested_at) VALUES "
+                  "('s1', ?, 1, 'KeyDate', 'deterministic', 'ai_local', 1.0, 'f1', 'offered', "
+                  "'2026-01-01')", (d,))
+    assert redact.why_not_discardable(store, d) is None
+    store.execute("UPDATE suggestions SET status = 'dismissed' WHERE suggestion_id = 's1'")
+    assert "decided" in redact.why_not_discardable(store, d)
+    store.execute("UPDATE suggestions SET status = 'offered' WHERE suggestion_id = 's1'")
+    redact.discard_document(store, d, actor_id="act_a")
+    assert store.scalar("SELECT COUNT(*) FROM suggestions") == 0

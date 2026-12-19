@@ -24,7 +24,7 @@ from .auth import visible_documents
 from .rubric import (CONFIDENCE, RESERVED_PROPS, REVIEWED_STATUSES,
                      STATUSES, confidence_label)
 from .store import Store
-from .utils import (NotFound, OrpheusError, naive_key, now, 
+from .utils import (NotFound, OrpheusError, from_json, naive_key, now,
                     require_choice, require_string)
 
 
@@ -598,7 +598,10 @@ def review_queue(store: Store, *, actor: dict | None = None,
 
     bundle = bundle_mod.active(store)
     filenames: dict[str, str] = {}
-    cards: list[dict] = []
+    # Suggestions first: they are what somebody is waiting on, from every
+    # document. Then the ranked extractions nobody has checked yet.
+    cards, n_offered, n_hidden = _suggestion_cards(
+        store, bundle, allowed, document_id, limit, filenames)
     for entry in ranked["queue"]:
         if allowed is not None and entry["document_id"] not in allowed:
             continue
@@ -611,6 +614,8 @@ def review_queue(store: Store, *, actor: dict | None = None,
     withheld = (len(ranked["queue"]) - len(cards)) if allowed is not None else 0
     return {
         "cards": cards,
+        "n_offered": n_offered,
+        "n_offered_hidden": n_hidden,
         "n_unreviewed": ranked["n_unreviewed"],
         "levels": ranked["levels"],
         "min_reviewed": ranked.get("min_reviewed", min_reviewed),
@@ -625,6 +630,66 @@ def review_queue(store: Store, *, actor: dict | None = None,
             "documents you may read but not correct."
             if withheld else None),
     }
+
+
+def _suggestion_cards(store: Store, bundle: dict | None, allowed: set[str] | None,
+                      document_id: str | None, limit: int,
+                      filenames: dict[str, str]) -> tuple[list[dict], int, int]:
+    """Offered suggestions, from every document, as cards.
+
+    Only types the ontology has: a suggestion of a type with no table cannot be
+    recorded, so offering it would be offering a button that fails. Those are
+    counted and said, not hidden silently.
+    """
+    managed = {o["id"]: o for o in (bundle_mod.managed_object_types(bundle)
+                                    if bundle else [])}
+    clause, params = (" AND document_id = ?", (document_id,)) if document_id else ("", ())
+    rows = store.query(
+        "SELECT * FROM suggestions WHERE status = 'offered'" + clause +
+        " ORDER BY document_id, page_no, IFNULL(char_start, 0)", params)
+    cards: list[dict] = []
+    n_offered = n_hidden = 0
+    for row in rows:
+        if allowed is not None and row["document_id"] not in allowed:
+            continue
+        if row["type_id"] not in managed:
+            n_hidden += 1
+            continue
+        n_offered += 1
+        if len(cards) >= limit:
+            continue
+        obj = managed[row["type_id"]]
+        amendable = [p for p in bundle_mod.property_ids(obj)
+                     if p not in RESERVED_PROPS and p not in DERIVED_PROPS]
+        values = {p: None for p in amendable}
+        values.update({k: v for k, v in (from_json(row["properties_json"]) or {}).items()
+                       if k in values})
+        if "name" in values and not values["name"] and row["excerpt"] \
+                and len(row["excerpt"]) <= 120:
+            values["name"] = " ".join(row["excerpt"].split())
+        if row["document_id"] not in filenames:
+            filenames[row["document_id"]] = store.scalar(
+                "SELECT filename FROM documents WHERE document_id = ?",
+                (row["document_id"],)) or row["document_id"]
+        cards.append({
+            "kind": "suggestion",
+            "suggestion_id": row["suggestion_id"],
+            "instance_id": row["suggestion_id"],      # the key the page tracks cards by
+            "document_id": row["document_id"],
+            "filename": filenames[row["document_id"]],
+            "type_id": row["type_id"],
+            "confidence": row["confidence"],
+            "confidence_label": "suggested",
+            "source": row["source"],
+            "reason": f"Suggested by {row['engine']}. Nothing is stored until you record it.",
+            "status": "offered",
+            "page_no": row["page_no"],
+            "excerpt": row["excerpt"],
+            "alignment": row["alignment"],
+            "values": values,
+            "amendable": amendable,
+        })
+    return cards, n_offered, n_hidden
 
 
 def _card(store: Store, entry: dict, bundle: dict | None,
@@ -667,6 +732,7 @@ def _card(store: Store, entry: dict, bundle: dict | None,
                  if obj else [])
 
     return {
+        "kind": "instance",
         "instance_id": entry["instance_id"],
         "document_id": document_id,
         "filename": filenames[document_id],

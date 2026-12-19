@@ -1560,3 +1560,109 @@ def entities_in_document(store: Store, document_id: str) -> list[dict]:
         "WHERE m.document_id = ? AND m.unlinked_at IS NULL "
         "  AND e.merged_into IS NULL "
         "ORDER BY e.canonical_name", (document_id,))]
+
+
+def add_by_hand(store: Store, document_id: str, excerpt: str, type_id: str,
+                name: str, actor_id: str, entity_id: str | None = None) -> dict:
+    """Record a thing a person marked in a document, and give it a page.
+
+    The manual way to identify an entity: the marked words become a mention
+    (an instance of `type_id`, read from this document, with the words as its
+    quotation, located by `align` and not trusted), and the mention is linked
+    to a page when this kind of thing has pages (it is Named). The page is `entity_id` if given, else one already holding this
+    name (same type, same normalised key), else a new one. A person doing this
+    is asserting it, so the mention and any page it creates are confirmed.
+    """
+    from . import extract as extract_mod
+    from .ontology import _evidence
+    from .ingest import document_text
+    from .population import page_offsets
+    store.assert_writable()
+    require_string(type_id, "type_id")
+    quote = (excerpt or "").strip()
+    label = (name or "").strip() or quote
+    if not quote:
+        raise OrpheusError("Mark the words in the document that name it.")
+    bundle = bundle_mod.active(store)
+    obj = bundle_mod.object_type(bundle, type_id) if bundle else None
+    if obj is None:
+        raise OrpheusError(f"The active ontology has no type {type_id!r}.")
+    has_page = type_id in bundle_mod.implementing_types(bundle, "Named")
+    text = document_text(store, document_id)
+    located = _evidence(document_id, text or "", quote, page_offsets(store, document_id))
+    if located["char_start"] is None:
+        raise OrpheusError("Those words were not found in the document, so they cannot "
+                           "be used as evidence. Mark them again from the page.")
+    page_id = entity_id
+    created = False
+    if page_id is None and has_page:
+        key = _key(store, type_id, label, bundle)
+        found = store.one("SELECT entity_id FROM entities WHERE type_id = ? AND naive_key = ? "
+                          "AND status != 'rejected' AND merged_into IS NULL",
+                          (type_id, key))
+        page_id = found["entity_id"] if found else None
+    with store.transaction():
+        instance_id = new_id("inst")
+        written = extract_mod.insert_instance(
+            store, bundle, type_id, instance_id, document_id,
+            {"name": label} if "name" in bundle_mod.property_ids(obj) else {},
+            "human", 1.0, status="confirmed", actor_id=actor_id)
+        if written is None:
+            raise OrpheusError("That could not be recorded as a " + type_id + ".")
+        extract_mod.write_provenance(
+            store, instance_id, document_id, "marked by hand", "human",
+            located["page_no"], quote, 1.0, alignment=located["alignment"],
+            char_start=located["char_start"], char_end=located["char_end"])
+        record_edit(store, bundle_mod.table_name(obj), instance_id, document_id, "extract",
+                    new={"type_id": type_id, "properties": {"name": label}, "source": "human"},
+                    actor_id=actor_id)
+        if has_page:
+            if page_id is None:
+                page_id = create_entity(store, type_id, label, actor_id=actor_id)
+                created = True
+            link_mention(store, page_id, instance_id, actor_id=actor_id, basis="human")
+    return {"entity_id": page_id, "instance_id": instance_id, "created": created,
+            "has_page": has_page, "type_id": type_id,
+            "name": label, "similar": [] if not created else similar_names(
+                store, label, type_id)}
+
+
+def why_not_deletable(store: Store, entity_id: str) -> str | None:
+    """None if a page can be deleted outright, else why it cannot."""
+    row = store.one("SELECT entity_id FROM entities WHERE entity_id = ?", (entity_id,))
+    if row is None:
+        raise NotFound(f"No entity {entity_id!r}.")
+    if store.scalar("SELECT COUNT(*) FROM entity_mentions WHERE entity_id = ? "
+                    "AND unlinked_at IS NULL", (entity_id,)):
+        return ("It still has mentions. Mark each \"Not this\" first, or use Reject "
+                "or Merge, which keep the history.")
+    if store.scalar("SELECT COUNT(*) FROM entities WHERE merged_into = ?", (entity_id,)):
+        return "Other pages were merged into it."
+    return None
+
+
+def delete_entity(store: Store, entity_id: str, actor_id: str,
+                  note: str | None = None) -> dict:
+    """Delete a page nothing points at. A page with evidence is rejected, not deleted."""
+    store.assert_writable()
+    require_string(actor_id, "actor_id")
+    reason = why_not_deletable(store, entity_id)
+    if reason:
+        raise OrpheusError(reason)
+    entity = store.one("SELECT type_id, canonical_name FROM entities WHERE entity_id = ?",
+                       (entity_id,))
+    with store.transaction():
+        for table in ("entity_mentions", "entity_domains", "entity_register_links",
+                      "page_feedback"):
+            if store.table_exists(table):
+                store.execute(f"DELETE FROM {table} WHERE entity_id = ?", (entity_id,))
+        store.execute("DELETE FROM resolution_reviews WHERE entity_a = ? OR entity_b = ?",
+                      (entity_id, entity_id))
+        store.execute("UPDATE knowledge_gaps SET entity_id = NULL WHERE entity_id = ?",
+                      (entity_id,))
+        store.execute("DELETE FROM entities WHERE entity_id = ?", (entity_id,))
+        record_edit(store, "entities", entity_id, None, "delete",
+                    previous={"type_id": entity["type_id"],
+                              "canonical_name": entity["canonical_name"]},
+                    actor_id=actor_id, note=(note or "").strip() or None)
+    return {"entity_id": entity_id, "deleted": True}

@@ -8,6 +8,12 @@ engine, and the switch that allows a cloud model for this one document.
 
 ![The documents page](images/app-documents.png)
 
+Add several files, or a whole folder, under **Add several files or a folder**. Name a
+folder to file them in; adding from different places with the same name collects them
+in one. A document's page has **Move or delete**: move files it under another folder
+(the old place stays as history), and delete works only if nothing has been read from
+it or decided on. Otherwise use Redact.
+
 ## 2. Check what it found
 
 Open the document. The text is on the left and the facts are on the right.
@@ -64,8 +70,7 @@ Under **More**:
 | Scanned pages | `pip install -e '.[ocr]'` then `orpheus ocr setup` lets Orpheus read pages that have no text layer, on a CPU. A fact from a scanned page has **See it on the scan**, which outlines its quotation on the page image. See [Scanned pages](notes/ocr.md) |
 | Large maps | Above about 1,500 pages the map is drawn on a WebGL canvas (Sigma) instead of SVG: same data and filters, no dragging of single nodes, a pale line instead of a dashed one for a relation nobody has confirmed. Add `?renderer=svg` or `?renderer=sigma` to the address to choose |
 | Agents (MCP) | `orpheus mcp` lets Claude Desktop, Claude Code or a script search and read the wiki, suggest a page, and report a page that is wrong. A suggested page arrives unconfirmed in its domain's queue and a report appears under Gaps; the agent cannot confirm, edit or delete anything. See [MCP](notes/mcp.md) |
-| Ontology | Propose fact types for a kind of document Orpheus doesn't know yet |
-| Registers | Reference lists (e.g. a companies register) used to match organisations |
+| Registers | Reference lists (e.g. a companies register) used to match organisations. Administrators add one from a CSV; it stays staged until promoted |
 | Data | The raw tables, in Datasette |
 
 Longer worked examples on two real corpora are in the
@@ -76,11 +81,32 @@ Longer worked examples on two real corpora are in the
 Press `/` or use the box in the top bar. It finds wiki pages, file names and
 words inside documents you can see.
 
+## Review and Items
+
+**Review** is the one queue for everything suggested from any document: each card has
+**Record**, **Amend** and **Not worth it** buttons (or `c`, `a`, `r`; `s` skips, `b` goes
+back, `o` opens the document). Recording decides it. **Items** lists what has been
+recorded, one row per name, filtered by type, status or search and paged. Open a row to
+see each mention with its quote, then rename (renaming to an existing name merges),
+remove one mention, or remove them all. Nothing is deleted; it stays in the history.
+
+## Ontology
+
+The **Ontology** tab has three panes: the **current** ontology, what is **proposed**,
+and **Survey**. Accepting an item is enough: accepted types, fields and links become
+the active ontology straight away. (An ontology someone installed on purpose is never
+replaced by accepting; Survey offers a separate, ticked replace.) To add something
+yourself, select words in a document or on **Process page by page**: say whether it is
+an item of an existing type (a Person), or propose a new field, link or type.
+
+The **Assistant** button (bottom right) lists commands for the page you are on. They
+work without a model. With a chat model set, ask there and it opens the chat.
+
 ## Settings
 
-Administrators only. Settings → **AI models** picks the model for reading
-documents and for the chat (it saves to `/-/llm`, which lists every installed model
-and is slow with OpenRouter; use Settings instead). A `llama-server/` model (enable it at `/-/llama-server`; llama.cpp
+Administrators only. The **Use AI** box turns models on or off. The model for reading
+documents (`orpheus`) and for the chat (`agent`) is chosen at `/-/llm`, where a job's
+own pick wins over the page's default model; Settings shows what is set. A `llama-server/` model (enable it at `/-/llama-server`; llama.cpp
 starts on first use) runs on this machine. Any other model is **off-premise**:
 its provider receives the document text. Settings shows which it is. For an
 off-premise model it asks whether text may leave the machine (off by default),
@@ -107,11 +133,11 @@ to run while it is set. It is written on each audit row.
 
 ## Chat
 
-Install with `pip install -e '.[agent]'`. Once a local model is set in Settings,
-open a document, choose **Process page by page**, and ask about the page. The chat
+Install with `pip install -e '.[agent]'`. Once a chat model is chosen,
+use **Assistant** (bottom right) and ask; it opens the chat knowing which page you are on. The chat
 uses that same model. It can read, and it asks you before it records anything.
 
-**Chat** in the top bar is the general Datasette agent: ask questions across
+The chat page is the general Datasette agent: ask questions across
 all the tables and it writes and runs read-only SQL. Administrators only.
 
 ## Plugins

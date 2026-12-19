@@ -519,6 +519,12 @@ def accept_suggestion(store: Store, suggestion_id: str, actor_id: str,
     corrected = {k: v for k, v in (properties or {}).items()
                  if str(values.get(k, "")) != str(v)}
     values.update(properties or {})
+    # A type that has a name is recorded under the words it was read from,
+    # unless the person typed something else.
+    obj = bundle_mod.object_type(bundle, suggestion["type_id"]) if bundle else None
+    if (obj and "name" in bundle_mod.property_ids(obj) and not values.get("name")
+            and suggestion["excerpt"] and len(suggestion["excerpt"]) <= 120):
+        values["name"] = " ".join(suggestion["excerpt"].split())
 
     instance_id = new_id("inst")
     with store.transaction():

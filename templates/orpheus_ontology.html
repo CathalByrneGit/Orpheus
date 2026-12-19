@@ -6,10 +6,12 @@
 {% if error %}<p class="message-error">{{ error }}</p>{% endif %}
 {% if note %}<p class="message-info">{{ note }}</p>{% endif %}
 
-<p class="muted">The machine proposes types and fields. You decide which to keep.</p>
-<p>Export the ontology as OWL:
-  <a href="{{ urls.path('/-/orpheus/ontology/export') }}">Turtle</a> &middot;
-  <a href="{{ urls.path('/-/orpheus/ontology/export') }}?facts=1">with reviewed facts</a></p>
+<nav class="o-tabs" aria-label="Ontology">
+  <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=current"{% if tab == 'current' %} aria-current="page"{% endif %}>Current ontology{% if current and current.objects and not placeholder %} <span class="faint">{{ current.objects|length }}</span>{% endif %}</a>
+  <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed"{% if tab == 'proposed' %} aria-current="page"{% endif %}>Proposed{% if n_candidates and showing == 'proposed' %} <span class="o-badge">{{ n_candidates }}</span>{% endif %}</a>
+  {% if is_admin %}<a href="{{ urls.path('/-/orpheus/ontology') }}?tab=build"{% if tab == 'build' %} aria-current="page"{% endif %}>Survey</a>{% endif %}
+</nav>
+
 <details class="why"><summary>Why?</summary>
 <p><strong>The machine proposes; you decide.</strong> A survey is good at
   noticing that the same kind of thing keeps appearing and that it keeps
@@ -18,47 +20,109 @@
   been a type of its own. Those are the commitments that make an ontology
   yours, and accepting an object type fixes the shape of every row that will
   ever be filed under it.</p>
+{% if reading %}<p class="muted">{{ reading | replace("`", "") }}</p>{% endif %}
 </details>
 
-{% if reading %}<p class="muted">{{ reading }}</p>{% endif %}
 
-{# Surveying. The pattern pass leads because it sends nothing anywhere and
-   cannot propose a field the documents do not contain. #}
-<details style="margin:1em 0;padding:.6em .9em;background:#fafafa;border:1px solid #ddd">
-  <summary class="click"><strong>Read the corpus again</strong></summary>
-  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" style="margin-top:.7em">
+
+
+{% if tab == 'current' %}
+<section class="o-pane">
+{% if placeholder or not installed %}
+<p class="muted">No ontology has been decided yet (the starter placeholder is active), so nothing is being extracted into types. Review what was <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed">proposed</a>, or open a document and select words to propose something.</p>
+{% endif %}
+{% for obj in ([] if placeholder else (current.objects or [])) %}
+<div class="o-type">
+  <h3>{{ obj.id }}{% if obj.implements %} <span class="faint">{{ obj.implements|join(', ') }}</span>{% endif %}</h3>
+  {% if obj.description %}<p class="muted">{{ obj.description }}</p>{% endif %}
+  <ul class="o-props">
+    {% for prop in obj.properties or [] if prop.id not in ['instance_id', 'document_id', 'source', 'confidence', 'status', 'amended_by', 'amended_at', 'created_at', 'naive_key'] %}<li><code>{{ prop.id }}</code> <span class="faint">{{ prop.type or 'string' }}</span></li>{% else %}<li class="faint">No fields accepted yet.</li>{% endfor %}
+  </ul>
+  {% set outgoing = (current.links or []) | selectattr('from', 'equalto', obj.id) | list %}
+  {% if outgoing %}<p class="o-links">{% for l in outgoing %}<span><code>{{ l.id }}</code> &rarr; {{ l.to }}{% if l.cardinality == 'many-to-one' %} <span class="faint">(one)</span>{% endif %}</span>{% endfor %}</p>{% endif %}
+  {% if is_admin %}
+  {% set mine = (accepted or []) | selectattr('type_id', 'equalto', obj.id) | list %}
+  {% if mine %}
+  <details class="why"><summary>Edit</summary>
+    {% for c in mine %}
+    <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" class="o-edit">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="action" value="edit">
+      <input type="hidden" name="candidate_id" value="{{ c.candidate_id }}">
+      <span class="o-edit-what"><code>{{ c.accepted_as or (c.type_id ~ ('.' ~ c.property_id if c.property_id else '')) }}</code> <span class="faint">{{ c.kind|replace('_', ' ') }}</span></span>
+      <input type="text" name="accepted_as" placeholder="rename to" aria-label="Rename {{ c.accepted_as or c.type_id }}">
+      <button type="submit" name="op" value="rename">Rename</button>
+      <button type="submit" name="op" value="remove" title="Takes it out of the ontology; it stays in the history">Remove</button>
+    </form>
+    {% endfor %}
+  </details>
+  {% endif %}
+  {% endif %}
+</div>
+{% endfor %}
+{% if accepted and (foreign or placeholder or not installed) %}
+<h3>Accepted, waiting</h3>
+<ul class="o-props">{% for c in accepted %}<li><code>{{ c.accepted_as or (c.type_id ~ ('.' ~ c.property_id if c.property_id else '')) }}</code> <span class="faint">{{ c.kind|replace('_', ' ') }}</span></li>{% endfor %}</ul>
+{% if foreign %}<p class="faint">Waiting: a different ontology (<code>{{ current.bundleId }}</code>) is active, and accepting never replaces one someone installed. <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=build">Replace it</a>.</p>{% endif %}
+{% endif %}
+{% if is_admin and not foreign %}
+<details class="o-add-shape"><summary>Add something</summary>
+  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" data-busy="Adding">
     <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
-    <input type="hidden" name="action" value="survey">
-    <p style="margin:.3em 0">
-      <label>Read with
-        <select name="engine">
-          <option value="deterministic">Patterns only &mdash; instant, nothing sent</option>
-          {% if ai.enabled and ai.model %}
-          <option value="ai" selected>{{ ai.model }} &mdash; {{ "runs here" if ai.where == "local" else "off-premise" }}</option>
-          {% endif %}
-        </select>
-      </label>
-      <label style="margin-left:1em">documents
-        <input type="number" name="sample" value="20" min="1" style="width:5em"></label>
-      <label style="margin-left:1em">seen in at least
-        <input type="number" name="min_support" value="2" min="1" style="width:4em">
-        document(s)</label>
-    </p>
-    {% if ai.enabled and ai.model and ai.where == "cloud" %}
-    <div class="o-warn"><p><b>Off-premise model.</b> A survey sends the sampled documents' text to {{ ai.provider or "the provider" }}.</p>
-      {% if ai.allowed %}<label><input type="checkbox" name="cloud_opt_in" value="1"> Send them</label>
-      {% else %}<p>Not allowed yet: an administrator turns it on in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>.</p>{% endif %}
+    <input type="hidden" name="action" value="add">
+    <div class="o-pick-row">
+      <label>A new
+        <select name="kind" id="o-add-kind">
+          <option value="object_type">type (e.g. Person)</option>
+          <option value="property"{% if ontology_types %} selected{% endif %}>field (e.g. age)</option>
+          <option value="link_type">link (e.g. sender)</option>
+        </select></label>
+      <label>called <input type="text" name="name" required placeholder="e.g. sender"></label>
     </div>
-    {% elif not (ai.enabled and ai.model) %}
-    <p class="muted">No model is set, so only patterns can be used. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
-    {% endif %}
-    <p style="margin:.4em 0 0"><button type="submit">Survey</button></p>
+    <div class="o-pick-row" id="o-add-of">
+      <label id="o-add-owner">of
+        <select name="type_id">{% for t in ontology_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label id="o-add-target" hidden>to
+        <select name="to_type_id">{% for t in ontology_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label id="o-add-card" hidden><span id="o-add-card-q">each has</span>
+        <select name="cardinality"><option value="one" id="o-card-one">one</option><option value="many" id="o-card-many">several</option></select></label>
+      <label id="o-add-datatype">holding
+        <select name="data_type"><option value="">text</option><option value="number">a number</option><option value="date">a date</option><option value="boolean">yes/no</option></select></label>
+    </div>
+    <p><button type="submit" class="primary">Add</button></p>
   </form>
 </details>
+<script>
+(function () {
+  var kind = document.getElementById("o-add-kind");
+  function sync() {
+    var k = kind.value;
+    document.getElementById("o-add-owner").hidden = k === "object_type";
+    document.getElementById("o-add-target").hidden = k !== "link_type";
+    document.getElementById("o-add-card").hidden = k !== "link_type";
+    document.getElementById("o-add-datatype").hidden = k !== "property";
+    var owner = document.querySelector("[name=type_id]").value || "thing",
+        target = document.querySelector("[name=to_type_id]").value || "thing";
+    document.getElementById("o-add-card-q").textContent = "each " + owner + " has";
+    document.getElementById("o-card-one").textContent = "one " + target;
+    document.getElementById("o-card-many").textContent = "several " + target + "s";
+  }
+  kind.addEventListener("change", sync);
+  document.querySelector("[name=type_id]").addEventListener("change", sync);
+  document.querySelector("[name=to_type_id]").addEventListener("change", sync);
+  sync();
+})();
+</script>
+{% endif %}
+<p class="faint">Export as OWL: <a href="{{ urls.path('/-/orpheus/ontology/export') }}">Turtle</a> &middot; <a href="{{ urls.path('/-/orpheus/ontology/export') }}?facts=1">with reviewed facts</a></p>
+</section>
+{% endif %}
 
+{% if tab == 'proposed' %}
+<section class="o-pane">
 <p class="muted">
   Showing <strong>{{ showing }}</strong> &middot;
-  <a href="{{ urls.path('/-/orpheus/ontology') }}?status=proposed">proposed</a> &middot;
+  <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed&amp;status=proposed">proposed</a> &middot;
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status=accepted">accepted</a> &middot;
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status=amended">renamed</a> &middot;
   <a href="{{ urls.path('/-/orpheus/ontology') }}?status=rejected">rejected</a>
@@ -167,17 +231,56 @@
   {% endif %}
 </div>
 {% endfor %}
+</section>
+{% endif %}
 
-{% if is_admin and accepted %}
-<h2>Draft a bundle from what you accepted</h2>
+{% if tab == 'build' and is_admin %}
+{# Surveying. The pattern pass leads because it sends nothing anywhere and
+   cannot propose a field the documents do not contain. #}
+<section class="o-pane">
+  <h2>Read the corpus</h2>
+  <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post" style="margin-top:.7em" data-busy="Surveying">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <input type="hidden" name="action" value="survey">
+    <p style="margin:.3em 0">
+      <label>Read with
+        <select name="engine">
+          <option value="deterministic">Patterns only &mdash; instant, nothing sent</option>
+          {% if ai.enabled and ai.model %}
+          <option value="ai" selected>{{ ai.model }} &mdash; {{ "runs here" if ai.where == "local" else "off-premise" }}</option>
+          {% endif %}
+        </select>
+      </label>
+      <label style="margin-left:1em">documents
+        <input type="number" name="sample" value="20" min="1" style="width:5em"></label>
+      <label style="margin-left:1em">seen in at least
+        <input type="number" name="min_support" value="2" min="1" style="width:4em">
+        document(s)</label>
+    </p>
+    {% if ai.enabled and ai.model and ai.where == "cloud" %}
+    <div class="o-warn"><p><b>Off-premise model.</b> A survey sends the sampled documents' text to {{ ai.provider or "the provider" }}.</p>
+      {% if ai.allowed %}<label><input type="checkbox" name="cloud_opt_in" value="1"> Send them</label>
+      {% else %}<p>Not allowed yet: an administrator turns it on in <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a>.</p>{% endif %}
+    </div>
+    {% elif not (ai.enabled and ai.model) %}
+    <p class="muted">No model is set, so only patterns can be used. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
+    {% endif %}
+    <p style="margin:.4em 0 0"><button type="submit">Survey</button></p>
+  </form>
+</section>
+{% if not foreign %}
+<p class="muted">Accepting is enough: accepted types, fields and links become the ontology straight away, and extraction follows it.</p>
+{% elif is_admin and accepted %}
+<h2>Replace the active ontology</h2>
 <p class="muted">
   {{ accepted|length }} accepted so far.
   {% if not has_types %}
   <strong>None of them is an object type</strong>, so there is nothing for the
   accepted properties to be properties of &mdash; accept a type first.
   {% endif %}
-  Preview shows what it would contain and installs nothing. Installing is a
-  separate step that needs its box ticked.
+  A different ontology (<code>{{ current.bundleId }}</code>) is active. Preview
+  shows what replacing it would contain and changes nothing. Replacing needs its
+  box ticked.
 </p>
 <form action="{{ urls.path('/-/orpheus/ontology/act') }}" method="post">
   <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
@@ -193,9 +296,12 @@
   </p>
   <p><button type="submit" {% if not has_types %}disabled{% endif %}>Preview</button></p>
   <p class="o-warn"><label><input type="checkbox" name="confirm" value="1">
-    Install this ontology. It becomes the active one, and extraction from now on
+    Replace the active ontology with this one. It becomes the active one, and extraction from now on
     follows it. Earlier results keep the ontology they were made with.</label><br>
-    <button type="submit" name="install" value="1" class="primary" {% if not has_types %}disabled{% endif %}>Install it</button></p>
+    <button type="submit" name="install" value="1" class="primary" {% if not has_types %}disabled{% endif %}>Replace it</button></p>
 </form>
 {% endif %}
+
+{% endif %}
+
 {% endblock %}

@@ -46,6 +46,7 @@ from orpheus import companion as companion_mod
 from orpheus import corroboration as corroboration_mod
 from orpheus import entities as entities_mod
 from orpheus import graph as graph_mod
+from orpheus import items as items_mod
 from orpheus.rubric import RESOLUTION_STATUSES
 from orpheus import lint as lint_mod
 from orpheus import ontology as ontology_mod
@@ -289,9 +290,15 @@ async def find_entity(datasette, actor, query: str):
                       "caveat": (f"{unavailable} Until then this cannot tell a "
                                  "name the extractor missed from one no "
                                  "document mentions — do not report either.")}
+        # Recorded as an item but not (yet) on a page is its own answer: it is in
+        # the store and it is not absent.
+        recorded = items_mod.flat_items(store, q=query, can_view=viewer.can_view, limit=25)
         return {
             "query": query,
             "pages": pages,
+            "recorded_items": [
+                {k: i[k] for k in ("name", "type_id", "status", "filename", "page_no",
+                                   "quote", "has_page")} for i in recorded["items"]],
             "documents_naming_it_with_no_extraction": None if missed["unlinked"] is None else [
                 {"filename": store.scalar("SELECT filename FROM documents WHERE document_id = ?",
                                           (h["document_id"],)), **h}
@@ -310,6 +317,9 @@ async def find_entity(datasette, actor, query: str):
                 "`why` gives the reason -- repeat it. A `disputed` page has "
                 "documents that disagree: say so. A high rank is not a "
                 "confirmation; report `page_status`. "
+                "`recorded_items` are people/things a person has recorded from "
+                "documents; an empty `pages` with items here means 'recorded, no "
+                "wiki page yet', never 'absent'. "
                 "Three different answers, and they need different words. A page "
                 "exists → say its state. Extracted but no page → it is in the "
                 "corpus and not in the wiki, which is not 'absent'. Named in a "
@@ -318,6 +328,47 @@ async def find_entity(datasette, actor, query: str):
                 "confirmed the page is one real thing, not whether the facts on "
                 "it are checked."),
         }
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
+
+
+_HOW_IT_FITS = (
+    "How the pieces relate: a document has pages; reading a page offers "
+    "`suggestions` (nothing stored until a person records one). Recording one "
+    "makes an `item`: a row in its type's table (`instances_<Type>`, with a "
+    "`name`), confirmed because a person decided it, with its quotation in "
+    "`provenance` (join on instance_id). A wiki `page` (`entities`) is a separate "
+    "thing that groups items of one name through `entity_mentions`; items can "
+    "exist with no page. Prefer orpheus_list_items and orpheus_overview over "
+    "writing SQL across these tables.")
+
+
+async def list_items(datasette, actor, type_id: str = "", status: str = "active",
+                     document_id: str = "", query: str = "", limit: int = 100):
+    """What has been recorded, one row per mention, with its quotation."""
+    def run(store, viewer, who):
+        found = items_mod.flat_items(
+            store, type_id=type_id or None, status=status or "active",
+            document_id=document_id or None, q=query or None,
+            can_view=viewer.can_view, limit=limit)
+        names = sorted({i["name"].lower() for i in found["items"]})
+        return {
+            **found,
+            "n_distinct_names": len(names),
+            "reading": (
+                "One row per mention, so a name read in two documents appears twice: "
+                "count distinct names for 'how many people'. `status` is the review "
+                "state (confirmed = a person decided it, unconfirmed = still waiting, "
+                "amended = corrected, rejected = removed); `has_page` says whether it "
+                "is under a wiki page, and most are not. Say which state you are "
+                "reporting. " + _HOW_IT_FITS),
+        }
+    return json.dumps(await _viewing(datasette, actor, run), default=str)
+
+
+async def overview(datasette, actor):
+    """Counts of everything, with the zeros said plainly."""
+    def run(store, viewer, who):
+        return {**items_mod.overview(store), "reading": _HOW_IT_FITS}
     return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
@@ -559,21 +610,25 @@ async def needs_review(datasette, actor, limit: int = 20):
     return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
-async def passage(datasette, actor, document_id: str, page_no: int):
+async def passage(datasette, actor, document_id: str, page_no: int,
+                  include_text: bool = True, status: str = "all"):
     """The page somebody is reading, and what already stands on it."""
     def run(store, viewer, who):
         if not viewer.can_view(document_id):
             raise PermissionDenied(f"Not permitted to view document {document_id}.")
         found = companion_mod.passage(store, document_id, int(page_no),
-                                      status="all")
+                                      status=status or "all")
+        if include_text in (False, "false", "0", 0):
+            found = {**found, "text": None}
         return {
             "passage": found,
             "reading": (
                 "This is the text of the page, so a quote taken from it is "
                 "verbatim — which is what orpheus_record needs. Anything under "
                 "`suggestions` is offered and not in the store: a suggestion is "
-                "not an extraction until a person accepts it, so do not report "
-                "one as something the document holds."),
+                "not an extraction until a person records it (recording makes it "
+                "a confirmed item), so do not report an offered one as something "
+                "the document holds. `text` is null when include_text is false."),
         }
     return json.dumps(await _viewing(datasette, actor, run), default=str)
 
@@ -810,6 +865,49 @@ async def review_ontology(datasette, actor, status: str = "proposed",
     return json.dumps(await _viewing(datasette, actor, run), default=str)
 
 
+async def make_page(datasette, actor, context, type_id: str, name: str):
+    """Give a recorded item a wiki page, with every mention of it under that page."""
+    actor_id = await _actor_id(datasette, actor)
+    refusal = await _refused(
+        datasette, actor, lambda store, viewer, who:
+        _admin_only(who, "Making wiki pages from items"))
+    if refusal:
+        return refusal
+    found = await _viewing(datasette, actor, lambda store, viewer, who: [
+        m for m in items_mod.flat_items(store, type_id=type_id, q=name,
+                                        can_view=viewer.can_view)["items"]
+        if m["name"].strip().lower() == name.strip().lower()])
+    if isinstance(found, dict) and found.get("error"):
+        return json.dumps(found)
+    if not found:
+        return json.dumps({"made": False, "refused": f"No recorded {type_id} named {name!r}. "
+                           "Use orpheus_list_items to see the exact names."})
+    declined = await _declined(
+        context, f"Make a wiki page for {name}?", type=type_id, name=name,
+        mentions=len(found),
+        documents=", ".join(sorted({m["filename"] for m in found})),
+        effect="Creates the page (or joins the one that exists) and files these "
+               "mentions under it. Mentions already under a page stay there.")
+    if declined:
+        return declined
+
+    def run(store):
+        groups = [g for g in items_mod.list_items(store, type_id=type_id, q=name)["items"]
+                  if g["name"].strip().lower() == name.strip().lower()]
+        if not groups:
+            raise OrpheusError(f"No recorded {type_id} named {name!r}.")
+        return items_mod.make_page(store, type_id, groups[0]["key"], actor_id)
+
+    try:
+        result = await _write(datasette, run)
+    except OrpheusError as refused:
+        return json.dumps({"made": False, "refused": str(refused)})
+    if isinstance(result, dict) and result.get("error"):
+        return json.dumps(result)
+    return json.dumps({"made": result, "reading": "Done. The mentions were filed under "
+                       "the page on this person's say-so."}, default=str)
+
+
 async def decide_ontology_candidate(datasette, actor, context,
                                     candidate_id: str,
                                     decision: str, accepted_as: str = "",
@@ -860,6 +958,48 @@ def _tools():
                           "description": "A name or part of one"}},
                 "required": ["query"]},
             fn=find_entity,
+        ),
+        AgentTool(
+            name="orpheus_list_items",
+            description=_PREFER + "List what people have recorded from the documents "
+                        "(for example every Person): name, type, review state, who "
+                        "decided it, the document and page, the quotation, and whether "
+                        "it is under a wiki page. Use this for 'what people / "
+                        "organisations are there'. Filter by type, state, document or "
+                        "a name.",
+            input_schema={"type": "object", "properties": {
+                "type_id": {"type": "string", "description": "e.g. Person"},
+                "status": {"type": "string",
+                           "enum": ["active", "confirmed", "unconfirmed", "amended",
+                                    "rejected", "all"],
+                           "description": "Default active: everything not removed"},
+                "document_id": {"type": "string"},
+                "query": {"type": "string", "description": "Part of a name or quotation"},
+                "limit": {"type": "integer"}}, "required": []},
+            fn=list_items,
+        ),
+        AgentTool(
+            name="orpheus_make_page",
+            description="Give a recorded item (for example a Person called "
+                        "'Jeffrey Epstein') a wiki page and file every mention of "
+                        "it under that page, so repeats become one page. Writes to "
+                        "the store: the person is asked to confirm first. Use it "
+                        "when they ask to group or create a page, not to tidy up.",
+            input_schema={"type": "object", "properties": {
+                "type_id": {"type": "string", "description": "e.g. Person"},
+                "name": {"type": "string",
+                         "description": "The item's name exactly as orpheus_list_items shows it"}},
+                "required": ["type_id", "name"]},
+            fn=make_page,
+        ),
+        AgentTool(
+            name="orpheus_overview",
+            description=_PREFER + "What the store holds, in counts: documents, recorded "
+                        "items by type and state, wiki pages, and suggestions still "
+                        "offered. Start here for 'what is in here' so you do not infer "
+                        "it from empty tables.",
+            input_schema=_SCHEMA,
+            fn=overview,
         ),
         AgentTool(
             name="orpheus_entity_page",
@@ -1051,7 +1191,13 @@ def _tools():
                         "quote for orpheus_record.",
             input_schema={"type": "object", "properties": {
                 "document_id": {"type": "string"},
-                "page_no": {"type": "integer"}},
+                "page_no": {"type": "integer"},
+                "include_text": {"type": "boolean",
+                                 "description": "false to leave out the page text and get only "
+                                                "what stands on it. Default true"},
+                "status": {"type": "string",
+                           "enum": ["offered", "accepted", "dismissed", "all"],
+                           "description": "Which suggestions to include. Default all"}},
                 "required": ["document_id", "page_no"]},
             fn=passage,
         ),
@@ -1098,7 +1244,7 @@ def startup(datasette):
 #: quickly, and a small local model picks worse from a long list.
 ESSENTIAL_TOOLS = frozenset({
     "orpheus_find_entity", "orpheus_entity_page", "orpheus_connections",
-    "orpheus_passage", "orpheus_record", "orpheus_needs_review",
+    "orpheus_list_items", "orpheus_overview", "orpheus_passage", "orpheus_record", "orpheus_needs_review",
     "list_databases_and_tables", "describe_table", "sql_query", "render_chart",
 })
 

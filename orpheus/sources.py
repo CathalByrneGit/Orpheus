@@ -27,6 +27,10 @@ leading slash, no NUL) so that it displays and groups predictably, and it is
 never joined to a filesystem path.
 
 Redaction deletes a document's sources. A path is often a name.
+
+**Moving** is the one edit, and it keeps the history: `move_document` records the
+new place as a new source and marks the old one `moved_at`. The old path still
+shows under "Found at", struck out, but no longer counts toward a folder.
 """
 
 from __future__ import annotations
@@ -122,7 +126,7 @@ def note_duplicate(store: Store, document_id: str, ingest_id: str,
 def sources_for(store: Store, document_id: str) -> list[dict]:
     """Every place this document was found, newest first."""
     return [dict(r) for r in store.query(
-        "SELECT s.source_id, s.original_path, s.original_mtime, s.seen_at, "
+        "SELECT s.source_id, s.original_path, s.original_mtime, s.seen_at, s.moved_at, "
         "       i.ingest_id, i.source_kind, i.actor_id, a.display_name AS actor "
         "FROM document_sources s JOIN ingests i ON i.ingest_id = s.ingest_id "
         "LEFT JOIN actors a ON a.actor_id = i.actor_id "
@@ -143,7 +147,7 @@ def _paths(store: Store, document_ids: set[str]) -> list[tuple[str, str]]:
     out = []
     for row in store.query(
             "SELECT document_id, original_path FROM document_sources "
-            "WHERE original_path LIKE '%/%'"):
+            "WHERE original_path LIKE '%/%' AND moved_at IS NULL"):
         if row["document_id"] in document_ids:
             out.append((row["document_id"], _folder_of(row["original_path"])))
     return out
@@ -186,7 +190,7 @@ def documents_in(store: Store, folder: str, document_ids: set[str]) -> set[str]:
     found = set()
     for row in store.query(
             "SELECT DISTINCT document_id FROM document_sources "
-            "WHERE original_path LIKE ? ESCAPE '\\'",
+            "WHERE moved_at IS NULL AND original_path LIKE ? ESCAPE '\\'",
             (folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%",)):
         found.add(row["document_id"])
     return found & set(document_ids)
@@ -202,7 +206,8 @@ def documents_directly_in(store: Store, folder: str, document_ids: set[str]) -> 
     folder = clean_path(folder)
     found: set[str] = set()
     has_source: set[str] = set()
-    for row in store.query("SELECT document_id, original_path FROM document_sources"):
+    for row in store.query("SELECT document_id, original_path FROM document_sources "
+                           "WHERE moved_at IS NULL"):
         has_source.add(row["document_id"])
         if _folder_of(row["original_path"]) == folder:
             found.add(row["document_id"])
@@ -234,3 +239,79 @@ def tree(store: Store, document_ids: set[str], current: str = "") -> list[dict]:
         return out
 
     return walk("", 0)
+
+
+def current_paths(store: Store, document_id: str) -> list[str]:
+    return [r["original_path"] for r in store.query(
+        "SELECT original_path FROM document_sources WHERE document_id = ? "
+        "AND moved_at IS NULL ORDER BY seen_at", (document_id,))]
+
+
+def move_document(store: Store, document_id: str, to_folder: str,
+                  actor_id: str | None, from_folder: str | None = None) -> dict:
+    """File a document under another folder (`""` is the top level).
+
+    Moves the place(s) it is currently listed in `from_folder` (or, with none
+    named, all of them) and keeps the old paths as history. A document with no
+    recorded place is simply given one.
+    """
+    store.assert_writable()
+    if not store.one("SELECT 1 FROM documents WHERE document_id = ?", (document_id,)):
+        from .utils import NotFound
+        raise NotFound(f"No document {document_id!r}.")
+    target = clean_path(to_folder)
+    doc = store.one("SELECT filename, redacted_at FROM documents WHERE document_id = ?",
+                    (document_id,))
+    if doc["redacted_at"]:
+        from .utils import OrpheusError
+        raise OrpheusError("A redacted document has no place to move.")
+    active = [dict(r) for r in store.query(
+        "SELECT * FROM document_sources WHERE document_id = ? AND moved_at IS NULL",
+        (document_id,))]
+    if from_folder is not None:
+        wanted = clean_path(from_folder)
+        active = [r for r in active if _folder_of(r["original_path"]) == wanted] or active
+    moved = []
+    with store.transaction():
+        if not active:
+            ingest_id = begin_ingest(store, "api", None, actor_id)
+            name = doc["filename"]
+            new_path = f"{target}/{name}" if target else name
+            source = record_source(store, document_id, ingest_id, new_path)
+            moved.append(new_path)
+            if source:
+                record_edit(store, "document_sources", source, document_id,
+                            "source_moved", new={"folder": target}, actor_id=actor_id)
+        for row in active:
+            base = row["original_path"].rsplit("/", 1)[-1]
+            new_path = f"{target}/{base}" if target else base
+            if new_path == row["original_path"]:
+                continue
+            store.execute("UPDATE document_sources SET moved_at = ? WHERE source_id = ?",
+                          (now(), row["source_id"]))
+            # A path that was already here and moved away comes back to life.
+            again = store.one("SELECT source_id FROM document_sources WHERE "
+                              "document_id = ? AND original_path = ? AND moved_at IS NOT NULL",
+                              (document_id, new_path))
+            if again:
+                store.execute("UPDATE document_sources SET moved_at = NULL WHERE source_id = ?",
+                              (again["source_id"],))
+                source = again["source_id"]
+            else:
+                source = record_source(store, document_id, row["ingest_id"], new_path,
+                                       row["original_mtime"])
+            moved.append(new_path)
+            record_edit(store, "document_sources", source or row["source_id"], document_id,
+                        "source_moved", new={"folder": target}, actor_id=actor_id)
+    return {"document_id": document_id, "folder": target, "paths": moved,
+            "moved": bool(moved)}
+
+
+def all_folders(store: Store, document_ids: set[str]) -> list[str]:
+    """Every folder path that holds a visible document, parents included."""
+    found: set[str] = set()
+    for _, folder in _paths(store, document_ids):
+        parts = folder.split("/") if folder else []
+        for i in range(len(parts)):
+            found.add("/".join(parts[:i + 1]))
+    return sorted(found, key=str.casefold)

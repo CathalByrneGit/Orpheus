@@ -1,0 +1,89 @@
+{% extends "orpheus_base.html" %}
+{% block title %}Items{% endblock %}
+{% block content %}
+<h1>Items</h1>
+{% if error %}<p class="message-error">{{ error }}</p>{% endif %}
+{% if note %}<p class="message-info">{{ note }}</p>{% endif %}
+
+<form class="o-filters" method="get" action="{{ urls.path('/-/orpheus/items') }}">
+  <label class="o-field o-grow"><span>Name</span>
+    <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search names"></label>
+  <label class="o-field"><span>Type</span>
+    <select name="type_id">
+      <option value="">Every type</option>
+      {% for t in listed.types %}<option value="{{ t }}"{% if filters.type_id == t %} selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select></label>
+  <label class="o-field"><span>State</span>
+    <select name="status">
+      {% for v, label in [('active', 'Not removed'), ('confirmed', 'Confirmed'), ('unconfirmed', 'Waiting for review'), ('amended', 'Corrected'), ('rejected', 'Removed'), ('all', 'Every state')] %}
+      <option value="{{ v }}"{% if (filters.status or 'active') == v %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <button type="submit">Filter</button>
+  {% if filters.document_id %}<input type="hidden" name="document_id" value="{{ filters.document_id }}"><span class="muted">one document only <a href="{{ urls.path('/-/orpheus/items') }}">clear</a></span>{% endif %}
+</form>
+
+{% if not listed.types %}
+<p class="muted">No type has a name field yet. Accept a type on <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed">Ontology</a>, then record items from a document.</p>
+{% elif not listed.items %}
+<p class="muted">Nothing matches. Record items by selecting words on a document, or from <a href="{{ urls.path('/-/orpheus/review/queue') }}">Review</a>.</p>
+{% else %}
+<p class="muted">{{ listed.n_total }} item{{ '' if listed.n_total == 1 else 's' }}, one row per name.</p>
+<table class="o-items">
+  <thead><tr><th>Name</th><th>Type</th><th class="num">Mentions</th><th class="num">Documents</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {% for it in listed['items'] %}
+  {% set is_open = opened and opened.type_id == it.type_id and opened.key == it.key %}
+  <tr{% if is_open %} class="o-open"{% endif %}>
+    <td><a href="?{{ {'q': filters.q or '', 'type_id': filters.type_id or '', 'status': filters.status or '', 'page': filters.page or '', 'open_type': it.type_id, 'key': it.key}|urlencode }}">{{ it.name }}</a></td>
+    <td>{{ it.type_id }}</td>
+    <td class="num">{{ it.n_mentions }}</td>
+    <td class="num">{{ it.n_documents }}</td>
+    <td>{% if it.n_waiting %}<span class="faint">{{ it.n_waiting }} waiting</span>{% else %}<span class="faint">decided</span>{% endif %}</td>
+    <td></td>
+  </tr>
+  {% if is_open %}
+  <tr class="o-detail"><td colspan="6">
+    <ul class="o-mentions">
+      {% for m in mentions %}
+      <li>
+        <q class="o-quote">{{ m.excerpt or m.name }}</q>
+        <span class="faint"><a href="{{ urls.path('/-/orpheus/document/' + m.document_id) }}">{{ m.filename }}</a>{% if m.page_no %}, page {{ m.page_no }}{% endif %} &middot; {{ m.status }}</span>
+        {% if can_edit %}
+        <form method="post" action="{{ urls.path('/-/orpheus/items/act') }}" class="o-inline-form">
+          <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+          <input type="hidden" name="instance_id" value="{{ m.instance_id }}">
+          <input type="hidden" name="back" value="{{ back }}">
+          {% if m.status == 'unconfirmed' %}<button name="action" value="confirm">Confirm</button>{% endif %}
+          <button name="action" value="reject" title="Takes this mention out; it stays in the history">Remove</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if can_edit %}
+    <form method="post" action="{{ urls.path('/-/orpheus/items/act') }}" class="o-edit">
+      <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+      <input type="hidden" name="type_id" value="{{ it.type_id }}">
+      <input type="hidden" name="key" value="{{ it.key }}">
+      <input type="text" name="name" placeholder="New name for all {{ it.n_mentions }}" aria-label="New name">
+      <button name="action" value="rename">Rename</button>
+      <button name="action" value="remove" title="Removes every mention; they stay in the history">Remove all</button>
+    </form>
+    <details class="why"><summary>Rename to a name that is already listed?</summary>
+      <p>The two become one item, since items are grouped by name.</p></details>
+    {% endif %}
+  </td></tr>
+  {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% set pages = ((listed.n_total + listed.limit - 1) // listed.limit) %}
+{% if pages > 1 %}
+<p class="o-pager">
+  {% if listed.page > 1 %}<a href="?{{ {'q': filters.q or '', 'type_id': filters.type_id or '', 'status': filters.status or '', 'page': listed.page - 1}|urlencode }}">&larr; Previous</a>{% endif %}
+  Page {{ listed.page }} of {{ pages }}
+  {% if listed.page < pages %}<a href="?{{ {'q': filters.q or '', 'type_id': filters.type_id or '', 'status': filters.status or '', 'page': listed.page + 1}|urlencode }}">Next &rarr;</a>{% endif %}
+</p>
+{% endif %}
+{% endif %}
+{% endblock %}

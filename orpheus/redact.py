@@ -354,3 +354,75 @@ def _headline(document_id: str, counts: dict, dry_run: bool = False) -> str:
                 "stay, with the account of why.")
     return (f"Redacted {document_id}: destroyed {what}. The row remains, with "
             "who removed it, when, and why.")
+
+
+#: What reading a document leaves behind. Any of it means somebody has already
+#: spent effort or sent text somewhere, and the honest way to remove such a
+#: document is a redaction, which leaves the account of why.
+_DERIVED = (
+    ("provenance", "document_id"), ("instance_index", "document_id"),
+    ("entity_mentions", "document_id"), ("edges", "document_id"),
+    ("ontology_evidence", "document_id"),
+    ("tension_sides", "document_id"), ("schema_amendments", "document_id"),
+    ("concept_evaluations", "target_document_id"),
+    ("extraction_runs", "document_id"),
+    ("llm_calls", "document_id"),
+)
+
+
+def why_not_discardable(store: Store, document_id: str) -> str | None:
+    """None if nothing has been read from this document, else what has."""
+    document = store.one("SELECT redacted_at FROM documents WHERE document_id = ?",
+                         (document_id,))
+    if document is None:
+        raise NotFound(f"No document {document_id!r}.")
+    if document["redacted_at"]:
+        return "It is already redacted."
+    found = []
+    for table, column in _DERIVED:
+        if store.table_exists(table) and store.scalar(
+                f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (document_id,)):
+            found.append(table.replace("_", " "))
+    # An offer nobody acted on is not use. One somebody accepted or dismissed is.
+    if store.scalar("SELECT COUNT(*) FROM suggestions WHERE document_id = ? "
+                    "AND status != 'offered'", (document_id,)):
+        found.append("suggestions someone decided on")
+    for table in _instance_tables(store):
+        if store.table_exists(table) and store.scalar(
+                f'SELECT COUNT(*) FROM "{table}" WHERE document_id = ?', (document_id,)):
+            found.append("extracted facts")
+            break
+    if found:
+        return ("It has been processed (" + ", ".join(dict.fromkeys(found)) + "). "
+                "Use Redact, which keeps the account of why.")
+    return None
+
+
+def discard_document(store: Store, document_id: str, *, actor_id: str | None = None,
+                     note: str | None = None) -> dict:
+    """Delete a document nothing has been read from, as if it was never added.
+
+    Only for one that is untouched: no extractions, no facts, no model call, and
+    nothing a person decided on. Offers nobody acted on go with it. Anything else goes through `redact_document`, because that leaves
+    a record. What stays here is one history row saying a document was
+    discarded, with its hash and no name (a name is often the sensitive part).
+    """
+    store.assert_writable()
+    reason = why_not_discardable(store, document_id)
+    if reason:
+        raise OrpheusError(reason)
+    document = store.one("SELECT * FROM documents WHERE document_id = ?", (document_id,))
+    files = _remove_files(store, document_id, document["storage_path"], dry_run=False)
+    with store.transaction():
+        store.execute(
+            "UPDATE edit_history SET previous_value = NULL, new_value = NULL, "
+            "note = NULL, payload_redacted_at = ? WHERE document_id = ?",
+            (now(), document_id))
+        for table in ("suggestions", "reading_passages", "document_pages",
+                      "document_shares", "document_sources"):
+            store.execute(f"DELETE FROM {table} WHERE document_id = ?", (document_id,))
+        store.execute("DELETE FROM documents WHERE document_id = ?", (document_id,))
+        record_edit(store, "documents", document_id, None, "discard",
+                    new={"discarded": True, "file_hash": document["file_hash"]},
+                    actor_id=actor_id, note=(note or "").strip() or "discarded before processing")
+    return {"document_id": document_id, "discarded": True, "files": files}

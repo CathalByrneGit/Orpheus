@@ -40,10 +40,32 @@
 <details class="why o-found"><summary>Found at {{ document.sources|length }} {{ "location" if document.sources|length == 1 else "locations" }}</summary>
 <ul>
   {% for s in document.sources %}
-  <li>{{ s.original_path }}
+  <li>{% if s.moved_at %}<s>{{ s.original_path }}</s> <span class="faint">moved {{ s.moved_at[:10] }}</span>{% else %}{{ s.original_path }}{% endif %}
     <span class="faint">{{ s.seen_at[:10] }}{% if s.actor %}, {{ s.actor }}{% endif %}{% if s.source_kind == 'migrated' %}, folder not kept{% endif %}</span></li>
   {% endfor %}
 </ul>
+</details>
+{% endif %}
+
+{% if document.permissions and document.permissions.delete and not document.redacted_at %}
+<details class="why o-filing"><summary>Move or delete</summary>
+  <form action="{{ urls.path('/-/orpheus/document/' + document.document_id + '/file') }}" method="post" class="o-bar">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <input type="hidden" name="action" value="move">
+    <label>Move to folder <input type="text" name="folder" list="o-folders" placeholder="blank is the top level"></label>
+    <datalist id="o-folders">{% for f in all_folders %}<option value="{{ f }}">{% endfor %}</datalist>
+    <button type="submit">Move</button>
+  </form>
+  {% if document.discard_blocked %}
+  <p class="faint">Can't be deleted: {{ document.discard_blocked }}</p>
+  {% else %}
+  <form action="{{ urls.path('/-/orpheus/document/' + document.document_id + '/file') }}" method="post" class="o-bar">
+    <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+    <input type="hidden" name="action" value="discard">
+    <label class="o-check"><input type="checkbox" name="confirm"> Delete this document. Nothing has been read from it, so nothing else is lost.</label>
+    <button type="submit" class="bad">Delete</button>
+  </form>
+  {% endif %}
 </details>
 {% endif %}
 
@@ -151,6 +173,8 @@
     </div>
   </div>
 </div>
+
+{% set pick_source = "o-source" %}{% include "_pick.html" %}
 
 <script>
 (function () {

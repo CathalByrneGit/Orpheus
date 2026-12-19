@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from orpheus import engines, llm
+from orpheus import api as _api
 from orpheus.api import handle
 from orpheus.auth import create_actor, get_actor
 from orpheus.utils import OrpheusError
@@ -188,3 +189,23 @@ def test_the_page_reader_uses_the_chosen_model_and_needs_consent_for_a_remote_on
     assert status == 400 and "off" in str(body)
     status, body = handle(store, "POST", url, {"engine": "deterministic"}, actor=admin)
     assert status == 200                                     # patterns always work
+
+
+def test_the_chat_is_offered_when_a_model_is_chosen_and_allowed(store, chooser):
+    admin = _admin(store)
+    chooser(lambda purpose="orpheus": "openrouter/x/y")
+    assert _api._chat_ready(store) is False        # off-premise and not allowed
+    handle(store, "POST", "/settings", {"cloud_ai_policy": "per_user"}, actor=admin)
+    assert _api._chat_ready(store) is True
+    chooser(lambda purpose="orpheus": None)
+    assert _api._chat_ready(store) is False        # nothing chosen
+
+
+def test_a_survey_follows_the_chosen_model_when_no_tier_is_given(store, chooser, tmp_path):
+    admin = _admin(store)
+    _read_setup(store, tmp_path)
+    chooser(lambda: "openrouter/x/y")
+    handle(store, "POST", "/settings", {"cloud_ai_policy": "per_user"}, actor=admin)
+    status, body = handle(store, "POST", "/ontology/survey", {"engine": "ai"}, actor=admin)
+    assert status >= 400 and "opt-in" in str(body)           # treated as off-premise
+    assert "llama" not in str(body).lower()                  # not sent to the local server

@@ -5,12 +5,14 @@
   <h1>Documents</h1>
   <details class="o-add">
     <summary class="button primary">Add a document</summary>
-    <form action="{{ urls.path('/-/orpheus/upload') }}" method="post" enctype="multipart/form-data">
+    <form action="{{ urls.path('/-/orpheus/upload') }}" method="post" enctype="multipart/form-data" data-busy="Adding">
       <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
       <label class="o-drop">
         <input type="file" name="file" aria-label="Choose a document" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.tif,.tiff">
         <span class="faint">PDF, Word, text or a scan</span>
       </label>
+      <label>Folder <input type="text" name="folder" list="o-folders" value="{{ folder or '' }}" placeholder="optional, e.g. emails/2016">
+        <datalist id="o-folders">{% for t in tree %}<option value="{{ t.path }}">{% endfor %}</datalist></label>
       {% if not ai.enabled %}
       <p class="faint o-model">AI is off, so documents are read by rules only. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a></p>
       {% elif ai.where == "cloud" %}
@@ -28,6 +30,17 @@
       <p class="faint o-model">No model set: rules only. <a href="{{ urls.path('/-/orpheus/settings') }}">Settings</a> says how to set one.</p>
       {% endif %}
       <button type="submit" class="primary">{{ "Add and extract" if ai.enabled and ai.where == "local" else "Add" }}</button>
+      <details class="why">
+        <summary>Add several files or a folder</summary>
+        <form action="{{ urls.path('/-/orpheus/upload-many') }}" method="post" enctype="multipart/form-data" id="o-many" data-busy="Adding">
+          <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+          <label>Put them in folder <input type="text" name="folder" list="o-folders" value="{{ folder or '' }}" placeholder="e.g. FBI"></label>
+          <label class="o-drop"><input type="file" id="o-many-files" name="file" multiple aria-label="Choose files"><span class="faint">Files, from anywhere</span></label>
+          <label class="o-drop"><input type="file" id="o-many-dir" name="file" webkitdirectory aria-label="Choose a folder"><span class="faint">Or a whole folder (keeps its sub-folders)</span></label>
+          <button type="submit" class="primary">Add all</button>
+        </form>
+        <p class="faint">Not extracted yet; process each from its page. To collect files from several places, add them in turn with the same folder name.</p>
+      </details>
       <details class="why">
         <summary>Options</summary>
         <label>Path on the server
@@ -55,7 +68,7 @@
 {% if n_proposed %}
 <div class="o-todo">
   <span><b>{{ n_proposed }} ontology {{ "suggestion" if n_proposed == 1 else "suggestions" }} to review.</b> Settle what the documents are about before extracting more.</span>
-  <a class="button" href="{{ urls.path('/-/orpheus/ontology') }}">Review ontology</a>
+  <a class="button" href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed">Review ontology</a>
 </div>
 {% endif %}
 
@@ -97,4 +110,23 @@
     {% endif %}
   </div>
 </div>
+<script>
+(function () {
+  var form = document.getElementById("o-many");
+  if (!form) return;
+  var files = document.getElementById("o-many-files"), dir = document.getElementById("o-many-dir");
+  files.addEventListener("change", function () { if (files.value) dir.value = ""; });
+  dir.addEventListener("change", function () { if (dir.value) files.value = ""; });
+  form.addEventListener("submit", function () {
+    form.querySelectorAll("input[name=relpath]").forEach(function (n) { n.remove(); });
+    var chosen = files.files.length ? files.files : dir.files;
+    Array.from(chosen).forEach(function (f) {
+      var h = document.createElement("input");
+      h.type = "hidden"; h.name = "relpath"; h.value = f.webkitRelativePath || f.name;
+      form.appendChild(h);
+    });
+    (files.files.length ? dir : files).disabled = true;
+  });
+})();
+</script>
 {% endblock %}

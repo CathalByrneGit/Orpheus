@@ -20,6 +20,7 @@
 <p>{{ queue.headline }}</p>
 </details>
 {% if queue.withheld_note %}<p class="muted">{{ queue.withheld_note }}</p>{% endif %}
+{% if queue.n_offered_hidden %}<p class="muted">{{ queue.n_offered_hidden }} suggestion(s) of kinds the ontology does not have yet are not shown. <a href="{{ urls.path('/-/orpheus/ontology') }}?tab=proposed">Ontology</a></p>{% endif %}
 
 <style>
   .rq-card { border:1px solid #ddd; border-radius:6px; padding:1.25em 1.5em;
@@ -40,6 +41,10 @@
   .rq-tally b { color:#222 }
   .rq-reason { color:#666; font-style:italic; margin:.4em 0 1em }
   .rq-busy { opacity:.45; pointer-events:none }
+  .rq-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin:1rem 0 .4rem }
+  .rq-buttons button { min-width: 5.5rem }
+  .rq-buttons .primary { background:#1f5a4b; color:#fff; border-color:#1f5a4b }
+  .rq-buttons .grow { margin-left:auto }
 </style>
 
 <div id="rq-root">
@@ -48,6 +53,7 @@
     <span class="rq-tally" id="rq-tally"></span>
   </p>
   <div class="rq-card" id="rq-card"></div>
+  <div class="rq-buttons" id="rq-buttons"></div>
   <p class="rq-keys">
     <kbd>c</kbd> confirm &middot;
     <kbd>a</kbd> amend &middot;
@@ -103,6 +109,7 @@
     positionEl.textContent = "";
     renderTally();
     cardEl.innerHTML = "";
+    document.getElementById("rq-buttons").innerHTML = "";
     if (!cards.length) {
       cardEl.appendChild(text("p", "Nothing to review."));
       cardEl.appendChild(text("p", "Facts appear here once a document has been extracted."));
@@ -134,6 +141,7 @@
     renderTally();
     cardEl.innerHTML = "";
 
+    var suggested = card.kind === "suggestion";
     var meta = card.type_id + " · " + card.confidence_label
       + " · read from " + card.filename
       + (card.page_no ? ", page " + card.page_no : "");
@@ -172,6 +180,60 @@
     });
     cardEl.appendChild(table);
     cardEl.appendChild(text("p", card.reason, "rq-reason"));
+    renderButtons();
+  }
+
+  function button(label, title, onclick, className) {
+    var b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.title = title;
+    if (className) b.className = className;
+    b.addEventListener("click", onclick);
+    return b;
+  }
+
+  // The same actions as the keys, as buttons: the keys are the fast way and
+  // the buttons are the obvious one.
+  function renderButtons() {
+    var bar = document.getElementById("rq-buttons");
+    bar.innerHTML = "";
+    if (at >= cards.length) return;
+    var card = cards[at], suggested = card.kind === "suggestion";
+    if (amending) {
+      bar.appendChild(button("Save", "Enter", saveAmend, "primary"));
+      bar.appendChild(button("Cancel", "Esc", function () { render(); say(""); }));
+      return;
+    }
+    bar.appendChild(button(suggested ? "Record" : "Confirm", "c",
+                           function () { decide("confirm"); }, "primary"));
+    bar.appendChild(button("Amend", "a", toInputs));
+    bar.appendChild(button(suggested ? "Not worth it" : "Reject", "r",
+                           function () { decide("reject"); }));
+    bar.appendChild(button("Skip", "s", skip, "grow"));
+    bar.appendChild(button("Back", "b", back));
+    bar.appendChild(button("Open document", "o", openDocument));
+  }
+
+  function skip() {
+    var card = cards[at];
+    if (!decided[card.instance_id]) tally.skipped += 1;
+    at += 1; render(); say("");
+  }
+  function back() {
+    if (at === 0) { say("This is the first card."); return; }
+    at -= 1; render(); say("");
+  }
+  function openDocument() {
+    window.open({{ urls.path('/-/orpheus/document/')|tojson }}
+                + cards[at].document_id, "_blank", "noopener");
+  }
+  function saveAmend() {
+    var changes = changedValues();
+    if (!Object.keys(changes).length) {
+      say("Nothing was changed. Use Confirm instead — confirming records that "
+          + "you checked it and agreed.");
+      return;
+    }
+    decide("amend", { changes: changes });
   }
 
   function toInputs() {
@@ -190,6 +252,7 @@
     });
     var first = cardEl.querySelector("input");
     if (first) { first.focus(); first.select(); }
+    renderButtons();
     say("Editing. Enter saves what you changed; Esc abandons it.");
   }
 
@@ -232,7 +295,18 @@
     var card = cards[at];
     root.classList.add("rq-busy");
     say("Saving…");
-    post("/instances/" + encodeURIComponent(card.instance_id) + "/" + verb, body)
+    var path, payload = body;
+    if (card.kind === "suggestion") {
+      var id = encodeURIComponent(card.suggestion_id);
+      if (verb === "reject") path = "/suggestions/" + id + "/dismiss";
+      else {
+        path = "/suggestions/" + id + "/accept";
+        payload = verb === "amend" ? { properties: body.changes } : {};
+      }
+    } else {
+      path = "/instances/" + encodeURIComponent(card.instance_id) + "/" + verb;
+    }
+    post(path, payload)
       .then(function () {
         // Counted only after the store agreed. A tally that moved on the
         // keypress would be a count of keystrokes, not of decisions.
@@ -257,13 +331,7 @@
     if (amending) {
       if (event.key === "Enter") {
         event.preventDefault();
-        var changes = changedValues();
-        if (!Object.keys(changes).length) {
-          say("Nothing was changed. Press c to confirm the value instead — "
-              + "confirming records that you checked it and agreed.");
-          return;
-        }
-        decide("amend", { changes: changes });
+        saveAmend();
       } else if (event.key === "Escape") {
         event.preventDefault();
         render();
@@ -277,21 +345,9 @@
       case "c": event.preventDefault(); decide("confirm"); break;
       case "r": event.preventDefault(); decide("reject"); break;
       case "a": event.preventDefault(); toInputs(); break;
-      case "s":
-        event.preventDefault();
-        if (!decided[card.instance_id]) tally.skipped += 1;
-        at += 1; render(); say("");
-        break;
-      case "b":
-        event.preventDefault();
-        if (at === 0) { say("This is the first card."); return; }
-        at -= 1; render(); say("");
-        break;
-      case "o":
-        event.preventDefault();
-        window.open({{ urls.path('/-/orpheus/document/')|tojson }}
-                    + card.document_id, "_blank", "noopener");
-        break;
+      case "s": event.preventDefault(); skip(); break;
+      case "b": event.preventDefault(); back(); break;
+      case "o": event.preventDefault(); openDocument(); break;
       default: break;
     }
   }

@@ -131,7 +131,10 @@ def chosen(datasette, purpose: str = PURPOSE) -> str | None:
     from datasette_llm.web_config import effective_config
 
     config = effective_config(datasette)
-    return ((config.get("purposes") or {}).get(purpose) or {}).get("model") or None
+    # The job's own pick, else the default set at the top of the same page. Both
+    # are a person's choice there; only a model nobody chose is "not set".
+    return (((config.get("purposes") or {}).get(purpose) or {}).get("model")
+            or config.get("default_model") or None)
 
 
 class SecretKeys:

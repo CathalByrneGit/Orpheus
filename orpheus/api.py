@@ -34,6 +34,7 @@ from .rubric import CLOUD_POLICIES
 from . import analysis, asof as asof_mod, audit as audit_mod, auth
 from . import bundle as bundle_mod, classify, concepts
 from . import entities as entities_mod
+from . import items as items_mod
 from . import engines, extract as extract_mod, ingest as ingest_mod
 from . import llm as llm_mod
 from . import export_md
@@ -252,6 +253,7 @@ def capabilities(store, **_):
         "extraction_engines": engines.available_engines(),
         # Whether, not which: enough for a page to decide to offer a chat.
         "local_model_configured": bool(localmodel.model_id(store)),
+        "chat_ready": _chat_ready(store),
         "bundle": _bundle_summary(active),
         "confidence_rubric": rubric.CONFIDENCE,
     }
@@ -276,6 +278,12 @@ def get_bundle(store, **_):
 # ---------------------------------------------------------------------------
 # Documents
 # ---------------------------------------------------------------------------
+
+@route("GET", "/folders")
+def list_folders(store, actor, body, **_):
+    visible = {d["document_id"] for d in auth.visible_documents(store, actor, limit=1_000_000)}
+    return {"folders": sources_mod.all_folders(store, visible)}
+
 
 @route("GET", "/documents")
 def list_documents(store, actor, body, **_):
@@ -329,6 +337,7 @@ def get_document(store, document_id, actor, **_):
     return {**document, "review": review.review_progress(store, document_id),
             # Everywhere this file was found, not just where it was found first.
             "sources": sources_mod.sources_for(store, document_id),
+            "discard_blocked": redact_mod.why_not_discardable(store, document_id),
             "runs": [dict(r) for r in runs],
             "original": _original_summary(store, document_id),
             # What this actor may do, resolved once here rather than guessed
@@ -394,6 +403,20 @@ def post_redact(store, document_id, actor, body, **_):
     return redact_mod.redact_document(
         store, document_id, actor_id=_actor_id(actor),
         note=body.get("note"), dry_run=dry_run)
+
+
+@route("POST", r"/documents/(?P<document_id>[^/]+)/move", permission="delete")
+def post_move(store, document_id, actor, body, **_):
+    """File a document under another folder, keeping where it was as history."""
+    return sources_mod.move_document(store, document_id, body.get("folder") or "",
+                                     _actor_id(actor), from_folder=body.get("from_folder"))
+
+
+@route("POST", r"/documents/(?P<document_id>[^/]+)/discard", permission="delete")
+def post_discard(store, document_id, actor, body, **_):
+    """Delete a document nothing has been read from. Otherwise, Redact."""
+    return redact_mod.discard_document(store, document_id, actor_id=_actor_id(actor),
+                                       note=body.get("note"))
 
 
 @route("GET", r"/documents/(?P<document_id>[^/]+)/original", permission="view")
@@ -798,6 +821,13 @@ def post_entity_reject(store, entity_id, actor, body, **_):
     entities_mod.reject_entity(store, entity_id, _actor_id(actor),
                                note=body.get("note"))
     return {"entity_id": entity_id, "status": "rejected"}
+
+
+@route("POST", r"/entities/(?P<entity_id>[^/]+)/delete")
+def post_entity_delete(store, entity_id, actor, body, **_):
+    _see_entity(store, actor, entity_id)
+    auth.require_curator(store, actor, entity_id)
+    return entities_mod.delete_entity(store, entity_id, _actor_id(actor), note=body.get("note"))
 
 
 @route("POST", r"/entities/(?P<entity_id>[^/]+)/merge")
@@ -1358,6 +1388,25 @@ def post_register_link(store, entity_id, actor, body, **_):
         note=body.get("note"), basis=body.get("basis", "naive_key"))
 
 
+@route("POST", "/registers")
+def post_register(store, actor, body, **_):
+    """Bring in a register from CSV text. It arrives staged: readable, not evidence."""
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Reference data everybody's answers rest on is an "
+                               "administrator's to bring in.")
+    text = body.get("csv") or ""
+    if not text.strip():
+        raise ApiError(400, "Choose a CSV file with a header row.")
+    register_id = registers_mod.create_register(
+        store, body.get("name") or "Register", description=body.get("description") or None,
+        origin=body.get("origin") or None, actor_id=_actor_id(actor))
+    loaded = registers_mod.load_csv(
+        store, register_id, text, name_column=body.get("name_column") or None,
+        identifier_column=body.get("identifier_column") or None,
+        type_id=body.get("type_id") or None, actor_id=_actor_id(actor))
+    return {**loaded, "register_id": register_id}
+
+
 @route("GET", r"/registers/(?P<register_id>[^/]+)")
 def get_register(store, register_id, actor, body, **_):
     return {"register": registers_mod.get_register(store, register_id),
@@ -1482,10 +1531,11 @@ def post_ontology_review(store, candidate_id, actor, body, **_):
         raise PermissionDenied(
             "Accepting an object type decides the shape of every row that will "
             "ever be filed under it, so it is an administrator decision.")
-    return ontology.review_candidate(
+    decided = ontology.review_candidate(
         store, candidate_id, body.get("decision", "rejected"),
         _actor_id(actor), accepted_as=body.get("accepted_as"),
         note=body.get("note"))
+    return {**decided, "applied": ontology.sync_accepted(store, _actor_id(actor))}
 
 
 @route("POST", r"/ontology/candidates/(?P<candidate_id>[^/]+)/reopen")
@@ -1498,8 +1548,9 @@ def post_ontology_reopen(store, candidate_id, actor, body, **_):
     if not actor.get("is_admin"):
         raise PermissionDenied(
             "Reopening an ontology decision is an administrator decision.")
-    return ontology.reopen_candidate(store, candidate_id, _actor_id(actor),
-                                     note=body.get("note"))
+    reopened = ontology.reopen_candidate(store, candidate_id, _actor_id(actor),
+                                         note=body.get("note"))
+    return {**reopened, "applied": ontology.sync_accepted(store, _actor_id(actor))}
 
 
 @route("GET", "/ontology/export")
@@ -1538,6 +1589,64 @@ def post_ontology_import(store, actor, body, **_):
         name=body.get("name"), primary_type=body.get("primary_type") or None,
         named=body.get("named") or None,
         document_types=body.get("document_types") or None)
+
+
+@route("POST", r"/documents/(?P<document_id>[^/]+)/ontology/add", permission="view")
+def post_ontology_add(store, document_id, actor, body, **_):
+    """Add a type, property or link to the ontology from words marked in a document."""
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Changing the ontology is an administrator decision.")
+    _refuse_if_redacted(store, document_id)
+    added = ontology.add_by_hand(
+        store, document_id, body.get("excerpt") or "", body.get("kind") or "object_type",
+        body.get("name") or "", _actor_id(actor),
+        type_id=body.get("type_id") or None, to_type_id=body.get("to_type_id") or None,
+        data_type=body.get("data_type") or None,
+        description=body.get("description") or None,
+        accept=body.get("accept", True) not in (False, "0", "false", "off"))
+    if added["accepted"]:
+        added["applied"] = ontology.sync_accepted(store, _actor_id(actor))
+    return added
+
+
+@route("POST", "/ontology/add")
+def post_ontology_add_plain(store, actor, body, **_):
+    """Add a type, field or link by name, with no document quoted."""
+    if not actor.get("is_admin"):
+        raise PermissionDenied("Changing the ontology is an administrator decision.")
+    added = ontology.add_by_hand(
+        store, None, "", body.get("kind") or "object_type", body.get("name") or "",
+        _actor_id(actor), type_id=body.get("type_id") or None,
+        to_type_id=body.get("to_type_id") or None, data_type=body.get("data_type") or None,
+        description=body.get("description") or None,
+        cardinality=body.get("cardinality") or None)
+    added["applied"] = ontology.sync_accepted(store, _actor_id(actor))
+    return added
+
+
+@route("POST", r"/documents/(?P<document_id>[^/]+)/entities/add", permission="view")
+def post_entity_add(store, document_id, actor, body, **_):
+    """Record a thing marked in a document and give it a page (confirmed: a person said so)."""
+    if not actor.get("is_admin") and not auth.can(store, actor, document_id, "edit"):
+        raise PermissionDenied("Adding to this document's facts needs edit access.")
+    _refuse_if_redacted(store, document_id)
+    return entities_mod.add_by_hand(
+        store, document_id, body.get("excerpt") or "", body.get("type_id") or "",
+        body.get("name") or "", _actor_id(actor), entity_id=body.get("entity_id") or None)
+
+
+@route("GET", "/ontology/types")
+def get_ontology_types(store, actor, body, **_):
+    if not actor.get("is_admin"):
+        raise PermissionDenied("The ontology is an administrator view.")
+    active = bundle_mod.active(store)
+    return {"types": ontology.type_names(store),
+            # The kinds of thing that can have a page: what "add a Person" offers.
+            "named": bundle_mod.implementing_types(active, "Named") if active else [],
+            # What an item can be recorded as: types with a table. The starter
+            # placeholder is not an ontology anyone chose.
+            "items": [] if not active or active.get("bundleId") == "starter" else
+                     [o["id"] for o in bundle_mod.managed_object_types(active)]}
 
 
 @route("POST", "/ontology/draft")
@@ -1906,6 +2015,46 @@ def get_review_queue(store, actor, body, **_):
         min_reviewed=_int(body, "min_reviewed", 5))
 
 
+def _docs_for(store, actor, action: str) -> set[str] | None:
+    """The documents this actor may `action`; None means all of them (admin)."""
+    if actor.get("is_admin"):
+        return None
+    return {r["document_id"] for r in
+            review.visible_documents(store, actor, limit=100000, action=action)}
+
+
+@route("GET", "/items")
+def get_items(store, actor, body, **_):
+    """What has been recorded, one row per name, filtered and paged."""
+    return items_mod.list_items(
+        store, type_id=body.get("type_id") or None,
+        status=body.get("status") or "active", q=(body.get("q") or "").strip() or None,
+        document_id=body.get("document_id") or None,
+        allowed=_docs_for(store, actor, "view"),
+        page=_int(body, "page", 1), limit=_int(body, "limit", items_mod.PAGE))
+
+
+@route("GET", "/items/mentions")
+def get_item_mentions(store, actor, body, **_):
+    return {"mentions": items_mod.mentions(
+        store, body.get("type_id") or "", body.get("key") or "",
+        allowed=_docs_for(store, actor, "view"))}
+
+
+@route("POST", "/items/rename")
+def post_item_rename(store, actor, body, **_):
+    return items_mod.rename(store, body.get("type_id") or "", body.get("key") or "",
+                            body.get("name") or "", _actor_id(actor),
+                            allowed=_docs_for(store, actor, "edit"), note=body.get("note"))
+
+
+@route("POST", "/items/remove")
+def post_item_remove(store, actor, body, **_):
+    return items_mod.remove(store, body.get("type_id") or "", body.get("key") or "",
+                            _actor_id(actor), allowed=_docs_for(store, actor, "edit"),
+                            note=body.get("note"))
+
+
 @route("GET", "/lint")
 def get_lint(store, actor, body, **_):
     """The adversarial pass. Administrator only, same reason as `/quality`.
@@ -2179,6 +2328,17 @@ def _resolve_ai_engine(store, engine: str | None, tier: str) -> str | None:
     if not llm_mod.chosen_model()["model_id"]:
         raise ApiError(400, "No model is set for Orpheus. Choose one at /-/llm.")
     return "llm" if tier == "cloud" else "chat"
+
+
+def _chat_ready(store) -> bool:
+    """Whether the chat has a model it may use: chosen, AI on, and if it is
+    off-premise, sending off-premise allowed."""
+    if not llm_mod.ai_enabled(store):
+        return False
+    chat = llm_mod.chosen_model("agent")
+    if not chat["model_id"]:
+        return False
+    return chat["tier"] == "local" or store.setting("cloud_ai_policy", "disabled") != "disabled"
 
 
 def ai_state(store) -> dict:

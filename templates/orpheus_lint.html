@@ -15,12 +15,13 @@
   {{ report.headline }}
 </p>
 
-<form method="get" style="margin-bottom:1.5em">
-  <label><input type="checkbox" name="shallow" value="1"
-    {% if shallow %}checked{% endif %}> skip the checks that compare every mention</label>
-  <button type="submit">Run again</button>
-  <span class="muted">&nbsp;ran: {{ report.checks_run|join(', ') }}</span>
+<form method="get" class="o-bar">
+  <button type="submit" class="primary">Run checks again</button>
+  <label class="o-check"><input type="checkbox" name="shallow" value="1"{% if shallow %} checked{% endif %}> Quick run (skip checks that compare every mention)</label>
 </form>
+<details class="why"><summary>Checks run ({{ report.checks_run|length }})</summary>
+  <p class="muted">{{ report.checks_run|join(', ') }}</p></details>
+
 
 {% for found in report.findings %}
 <div style="border-left:3px solid

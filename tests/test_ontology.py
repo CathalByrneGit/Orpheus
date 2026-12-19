@@ -777,3 +777,243 @@ def test_installing_a_draft_from_the_api_is_a_separate_confirmed_step(corpus):
     assert status == 200 and done["registered"]
     assert bundle_mod.active(corpus)["bundleId"] == "proposals-core"
     assert corpus.query("PRAGMA table_info(instances_Proposal)")
+
+
+# -- adding by hand ------------------------------------------------------------
+
+def _doc_with(corpus, text):
+    import tempfile
+    from pathlib import Path
+    from orpheus.ingest import ingest
+    path = Path(tempfile.mkdtemp()) / "note.txt"
+    path.write_text(text)
+    return ingest(corpus, path, actor_id="act_a",
+                  storage_root=Path(tempfile.mkdtemp()))["document_id"]
+
+
+def test_marked_words_become_an_accepted_type_with_that_evidence(corpus):
+    from orpheus.ontology import add_by_hand
+    document_id = _doc_with(corpus, "Dear Mr Byrne, please call Ginevra Tamberi about the film.")
+    got = add_by_hand(corpus, document_id, "Ginevra Tamberi", "object_type",
+                      "person", "act_a")
+    assert got["accepted"] and got["shape"] == ["object_type", "Person", None, None]
+    evidence = got["candidate"]["evidence"][0]
+    assert evidence["excerpt"] == "Ginevra Tamberi" and evidence["alignment"]
+    assert got["candidate"]["source"] == "manual"
+    # Marked again for the same thing: one candidate, already decided.
+    with pytest.raises(OrpheusError, match="already been decided"):
+        add_by_hand(corpus, document_id, "Mr Byrne", "object_type", "Person", "act_a")
+
+
+def test_words_that_are_not_in_the_document_are_refused(corpus):
+    from orpheus.ontology import add_by_hand
+    document_id = _doc_with(corpus, "A short note about a film.")
+    with pytest.raises(OrpheusError, match="not found in the document"):
+        add_by_hand(corpus, document_id, "text the page never held", "object_type",
+                    "Thing", "act_a")
+    with pytest.raises(OrpheusError, match="Mark some text"):
+        add_by_hand(corpus, document_id, "  ", "object_type", "Thing", "act_a")
+    assert corpus.scalar("SELECT COUNT(*) FROM ontology_candidates") == 0
+
+
+def test_a_property_and_a_link_need_their_types_and_can_be_left_in_the_queue(corpus):
+    from orpheus.ontology import add_by_hand
+    document_id = _doc_with(corpus, "Ginevra Tamberi works for Manhattan Film Center, 575 Park Avenue.")
+    with pytest.raises(OrpheusError, match="which type"):
+        add_by_hand(corpus, document_id, "575 Park Avenue", "property", "address", "act_a")
+    add_by_hand(corpus, document_id, "Ginevra Tamberi", "object_type", "Person", "act_a")
+    got = add_by_hand(corpus, document_id, "575 Park Avenue", "property", "address",
+                      "act_a", type_id="Person", accept=False)
+    assert not got["accepted"] and got["candidate"]["status"] == "proposed"
+    with pytest.raises(OrpheusError, match="link points to"):
+        add_by_hand(corpus, document_id, "works for", "link_type", "employer",
+                    "act_a", type_id="Person")
+    link = add_by_hand(corpus, document_id, "works for Manhattan", "link_type",
+                       "employer", "act_a", type_id="Person", to_type_id="Organisation")
+    assert link["shape"] == ["link_type", "Person", "employer", "Organisation"]
+
+
+def test_adding_by_hand_is_an_administrator_decision_over_http(corpus):
+    from orpheus.api import handle
+    from orpheus.auth import create_actor, get_actor
+    document_id = _doc_with(corpus, "Ginevra Tamberi wrote the note.")
+    other = get_actor(corpus, create_actor(corpus, "Reader", actor_id="act_reader"))
+    body = {"excerpt": "Ginevra Tamberi", "kind": "object_type", "name": "Person"}
+    status, _ = handle(corpus, "POST", f"/documents/{document_id}/ontology/add", body, actor=other)
+    assert status in (403, 404)
+    assert corpus.scalar("SELECT COUNT(*) FROM ontology_candidates") == 0
+    admin = get_actor(corpus, "act_a")
+    status, got = handle(corpus, "POST", f"/documents/{document_id}/ontology/add", body, actor=admin)
+    assert status == 200 and got["accepted"]
+    status, types = handle(corpus, "GET", "/ontology/types", actor=admin)
+    assert types["types"] == ["Person"] and types["named"] == []
+
+
+def test_a_register_can_be_added_from_the_api_by_an_administrator(corpus):
+    from orpheus.api import handle
+    from orpheus.auth import create_actor, get_actor
+    body = {"csv": "Company Name,Number\nAcme Ltd,01234567\n", "name": "Acme", "type_id": "Company"}
+    reader = get_actor(corpus, create_actor(corpus, "Reader", actor_id="act_reader2"))
+    status, _ = handle(corpus, "POST", "/registers", body, actor=reader)
+    assert status == 403
+    status, got = handle(corpus, "POST", "/registers", body, actor=get_actor(corpus, "act_a"))
+    assert status == 200 and got["n_rows"] == 1 and got["name_column"] == "Company Name"
+    assert corpus.scalar("SELECT status FROM registers WHERE register_id = ?",
+                         (got["register_id"],)) == "staged"
+
+
+def test_marking_a_name_creates_a_confirmed_page_and_the_next_one_joins_it(corpus):
+    from orpheus import bundle as bundle_mod, entities
+    default = bundle_mod.load()
+    bundle_mod.register(corpus, default, actor_id="act_a", activate=True)
+    bundle_mod.apply_schema(corpus, default)
+    d1 = _doc_with(corpus, "Supply agreement with Acme Ltd for the film.")
+    d2 = _doc_with(corpus, "A second note from ACME LIMITED last week.")
+    first = entities.add_by_hand(corpus, d1, "Acme Ltd", "Company", "Acme Ltd", "act_a")
+    assert first["created"]
+    second = entities.add_by_hand(corpus, d2, "ACME LIMITED", "Company", "Acme Limited", "act_a")
+    assert not second["created"] and second["entity_id"] == first["entity_id"]
+    assert entities.get_entity(corpus, first["entity_id"])["status"] == "confirmed"
+    assert corpus.scalar("SELECT COUNT(*) FROM entity_mentions WHERE entity_id = ? "
+                         "AND unlinked_at IS NULL", (first["entity_id"],)) == 2
+    with pytest.raises(OrpheusError, match="not found in the document"):
+        entities.add_by_hand(corpus, d1, "somebody else", "Company", "X", "act_a")
+    # A kind of thing with no pages is still recorded, as an item with its evidence.
+    plain = entities.add_by_hand(corpus, d1, "Acme Ltd", "Clause", "X", "act_a")
+    assert plain["has_page"] is False and plain["entity_id"] is None and not plain["created"]
+
+
+def test_a_page_with_no_mentions_can_be_deleted_and_one_with_evidence_cannot(corpus):
+    from orpheus import bundle as bundle_mod, entities
+    default = bundle_mod.load()
+    bundle_mod.register(corpus, default, actor_id="act_a", activate=True)
+    bundle_mod.apply_schema(corpus, default)
+    d = _doc_with(corpus, "Supply agreement with Acme Ltd.")
+    made = entities.add_by_hand(corpus, d, "Acme Ltd", "Company", "Acme Ltd", "act_a")
+    with pytest.raises(OrpheusError, match="still has mentions"):
+        entities.delete_entity(corpus, made["entity_id"], "act_a")
+    entities.unlink_mention(corpus, made["entity_id"], made["instance_id"], "act_a")
+    assert entities.delete_entity(corpus, made["entity_id"], "act_a")["deleted"]
+    assert corpus.scalar("SELECT COUNT(*) FROM entities") == 0
+    empty = entities.create_entity(corpus, "Company", "Nobody Ltd", actor_id="act_a")
+    assert entities.why_not_deletable(corpus, empty) is None
+
+
+def test_accepting_is_enough_it_becomes_the_active_ontology(corpus):
+    from orpheus import bundle as bundle_mod
+    from orpheus.api import handle
+    from orpheus.auth import get_actor
+    admin = get_actor(corpus, "act_a")
+    survey(corpus, actor_id="act_a")
+    assert bundle_mod.active(corpus)["bundleId"] == "starter"      # the placeholder
+    title = next(c for c in candidates(corpus) if c["kind"] == "object_type")
+    status, got = handle(corpus, "POST", f"/ontology/candidates/{title['candidate_id']}/review",
+                         {"decision": "accepted", "accepted_as": "Proposal"}, actor=admin)
+    assert status == 200 and got["applied"]["synced"]
+    assert bundle_mod.active(corpus)["bundleId"] == "ontology"
+    assert corpus.table_exists("instances_Proposal")
+
+
+def test_accepting_never_replaces_an_ontology_somebody_installed(corpus):
+    from orpheus import bundle as bundle_mod
+    from orpheus.ontology import sync_accepted
+    default = bundle_mod.load()
+    bundle_mod.register(corpus, default, actor_id="act_a", activate=True)
+    _accept_all(corpus)
+    got = sync_accepted(corpus, "act_a")
+    assert not got["synced"] and "another ontology" in got["reason"]
+    assert bundle_mod.active(corpus)["bundleId"] == default["bundleId"]
+
+
+def test_a_named_type_gets_a_name_without_anyone_accepting_one(corpus, model):
+    result = survey(corpus, engine="chat", actor_id="act_a", min_support=1)
+    person = next(c for c in result["candidates"] if c["type_id"] == "Person"
+                  and c["kind"] == "object_type")
+    review_candidate(corpus, person["candidate_id"], "accepted", "act_a")   # type only
+    drafted = draft_bundle(corpus, "people-core")
+    obj = drafted["bundle"]["objects"][0]
+    assert "name" in [p["id"] for p in obj["properties"]]
+    assert "Named" in obj["implements"]
+
+
+def test_items_group_by_name_and_rename_merges(corpus, model):
+    from orpheus import items, entities, ontology as ont
+    result = survey(corpus, engine="chat", actor_id="act_a", min_support=1)
+    person = next(c for c in result["candidates"] if c["type_id"] == "Person"
+                  and c["kind"] == "object_type")
+    review_candidate(corpus, person["candidate_id"], "accepted", "act_a")
+    assert ont.sync_accepted(corpus, "act_a")["synced"]
+    docs = [r["document_id"] for r in corpus.query("SELECT document_id FROM documents LIMIT 2")]
+    texts = {d: corpus.scalar("SELECT text FROM document_pages WHERE document_id = ?", (d,)) for d in docs}
+    word = lambda t: t.split()[0]
+    for d in docs:
+        entities.add_by_hand(corpus, d, word(texts[d]), "Person", word(texts[d]), "act_a")
+    listed = items.list_items(corpus)
+    assert listed["n_total"] >= 1 and all(r["n_mentions"] >= 1 for r in listed["items"])
+    first = listed["items"][0]
+    assert items.mentions(corpus, first["type_id"], first["key"])
+    items.rename(corpus, first["type_id"], first["key"], "Somebody Else", "act_a")
+    assert any(r["name"] == "Somebody Else" for r in items.list_items(corpus, q="somebody")["items"])
+    items.remove(corpus, "Person", items.list_items(corpus, q="somebody")["items"][0]["key"], "act_a")
+    assert not items.list_items(corpus, q="somebody")["items"]
+
+
+def test_a_link_can_be_added_by_name_with_no_document(corpus, model):
+    from orpheus import ontology as ont
+    result = survey(corpus, engine="chat", actor_id="act_a", min_support=1)
+    for c in result["candidates"]:
+        if c["kind"] == "object_type" and c["type_id"] in ("Person", "Proposal"):
+            review_candidate(corpus, c["candidate_id"], "accepted", "act_a")
+    types = [c["type_id"] for c in result["candidates"] if c["kind"] == "object_type"][:2]
+    if len(types) < 2:
+        ont.add_by_hand(corpus, None, "", "object_type", "Mail", "act_a")
+        types = [types[0], "Mail"]
+    for t in types:
+        if not corpus.scalar("SELECT 1 FROM ontology_candidates WHERE kind='object_type' AND type_id=? "
+                             "AND status IN ('accepted','amended')", (t,)):
+            ont.add_by_hand(corpus, None, "", "object_type", t, "act_a")
+    added = ont.add_by_hand(corpus, None, "", "link_type", "sender", "act_a",
+                            type_id=types[0], to_type_id=types[1])
+    assert added["accepted"] and added["candidate"]["property_id"] == "sender"
+    assert added["candidate"]["n_documents"] == 0          # nobody's quotation backs it
+
+
+def test_a_one_link_keeps_its_key_on_the_from_side_and_a_many_link_on_the_to_side(corpus):
+    from orpheus import ontology as ont
+    for t in ("Mail", "Human"):
+        ont.add_by_hand(corpus, None, "", "object_type", t, "act_a")
+    ont.add_by_hand(corpus, None, "", "link_type", "sender", "act_a",
+                    type_id="Mail", to_type_id="Human", cardinality="one")
+    ont.add_by_hand(corpus, None, "", "link_type", "cc", "act_a",
+                    type_id="Mail", to_type_id="Human", cardinality="many")
+    bundle = ont.draft_bundle(corpus, "t")["bundle"]
+    cols = {o["id"]: [p["id"] for p in o["properties"]] for o in bundle["objects"]}
+    assert "sender_instance_id" in cols["Mail"] and "sender_instance_id" not in cols["Human"]
+    assert "mail_instance_id" in cols["Human"]
+    links = {l["id"]: l for l in bundle["links"]}
+    assert links["sender"]["cardinality"] == "many-to-one"
+    assert links["sender"]["join"] == {"fromKeys": ["sender_instance_id"], "toKeys": ["instance_id"]}
+    assert links["cc"]["cardinality"] == "one-to-many"
+
+
+def test_making_a_page_groups_an_items_mentions_and_is_repeatable(corpus, model):
+    from orpheus import items, entities, ontology as ont
+    result = survey(corpus, engine="chat", actor_id="act_a", min_support=1)
+    person = next(c for c in result["candidates"] if c["type_id"] == "Person"
+                  and c["kind"] == "object_type")
+    review_candidate(corpus, person["candidate_id"], "accepted", "act_a")
+    ont.sync_accepted(corpus, "act_a")
+    docs = [r["document_id"] for r in corpus.query("SELECT document_id FROM documents LIMIT 2")]
+    word = corpus.scalar("SELECT text FROM document_pages WHERE document_id = ?", (docs[0],)).split()[0]
+    # Two mentions of the same name, neither under a page: add them without one.
+    for d in docs:
+        w = corpus.scalar("SELECT text FROM document_pages WHERE document_id = ?", (d,)).split()[0]
+        entities.add_by_hand(corpus, d, w, "Person", word, "act_a")
+    corpus.execute("DELETE FROM entity_mentions")
+    corpus.execute("DELETE FROM entities")
+    key = items.list_items(corpus)["items"][0]["key"]
+    made = items.make_page(corpus, "Person", key, "act_a")
+    assert made["created"] and made["mentions_linked"] == made["n_mentions"] >= 1
+    again = items.make_page(corpus, "Person", key, "act_a")
+    assert not again["created"] and again["mentions_linked"] == 0      # nothing is doubled
+    assert all(r["has_page"] for r in items.flat_items(corpus)["items"])

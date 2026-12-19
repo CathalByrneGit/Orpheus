@@ -1,0 +1,73 @@
+{# Select words in #{{ pick_source }}, then say what they are. Admins only. #}
+{% if is_admin %}
+<form class="o-pick" id="o-pick" hidden action="{{ urls.path('/-/orpheus/document/' + document.document_id + '/mark') }}" method="post">
+  <input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+  <input type="hidden" name="excerpt" id="o-pick-text">
+  <p class="o-pick-quote" id="o-pick-quote"></p>
+  {% if not item_types %}<p class="faint">No kinds of thing are accepted yet, so you can only propose one. Accept a type and it appears here.</p>{% endif %}
+  <div class="o-pick-row">
+    <label>This is
+      <select name="kind" id="o-pick-kind">
+        {% if item_types %}<option value="item">an item of an existing type (e.g. a Person)</option>{% endif %}
+        <option value="property">a new field (e.g. age)</option>
+        <option value="link_type">a new link (e.g. sender)</option>
+        <option value="object_type">a new type (e.g. Person)</option>
+      </select></label>
+    <label id="o-pick-typewrap">of type
+      <select name="type_id" id="o-pick-type"></select></label>
+    <label id="o-pick-to" hidden>to
+      <select name="to_type_id" id="o-pick-totype"></select></label>
+  </div>
+  <div class="o-pick-row">
+    <label id="o-pick-namewrap">called <input type="text" name="name" placeholder="e.g. Person, age, sender"></label>
+  </div>
+  <div class="o-pick-row">
+    <button type="submit" class="primary" id="o-pick-add">Add to ontology</button>
+    <button type="submit" name="accept" value="0" id="o-pick-propose">Propose only</button>
+    <button type="button" id="o-pick-cancel">Cancel</button>
+  </div>
+</form>
+<script>
+(function () {
+  "use strict";
+  var source = document.getElementById({{ pick_source | tojson }});
+  if (!source) return;
+  var panel = document.getElementById("o-pick");
+  if (panel) {
+    var kind = document.getElementById("o-pick-kind");
+    var nameInput = panel.querySelector("input[name=name]");
+    var typeSel = document.getElementById("o-pick-type"), toSel = document.getElementById("o-pick-totype");
+    var ITEMS = {{ (item_types or []) | tojson }}, ALL = {{ (ontology_types or []) | tojson }};
+    function fill(select, names) {
+      var keep = select.value;
+      select.innerHTML = "";
+      names.forEach(function (n) { var o = document.createElement("option"); o.value = o.textContent = n; select.appendChild(o); });
+      if (names.indexOf(keep) >= 0) select.value = keep;
+    }
+    var sync = function () {
+      var k = kind.value, item = k === "item", isType = k === "object_type";
+      fill(typeSel, item ? ITEMS : ALL); fill(toSel, ALL);
+      document.getElementById("o-pick-typewrap").hidden = isType;
+      document.getElementById("o-pick-to").hidden = k !== "link_type";
+      document.getElementById("o-pick-propose").hidden = item;
+      document.getElementById("o-pick-add").textContent = item ? "Add" : "Add to ontology";
+      document.getElementById("o-pick-namewrap").firstChild.textContent = item ? "named " : "called ";
+      if (item && !nameInput.value) nameInput.value = document.getElementById("o-pick-text").value;
+    };
+    kind.addEventListener("change", sync);
+    document.getElementById("o-pick-cancel").addEventListener("click", function () { panel.hidden = true; });
+    source.addEventListener("mouseup", function () {
+      var sel = window.getSelection();
+      var words = sel ? sel.toString().trim() : "";
+      if (!words || sel.rangeCount === 0 || !source.contains(sel.anchorNode)
+          || !source.contains(sel.focusNode) || words.length > 400) return;
+      document.getElementById("o-pick-text").value = words;
+      nameInput.value = "";
+      document.getElementById("o-pick-quote").textContent = "\u201c" + words + "\u201d";
+      sync();
+      panel.hidden = false;
+    });
+  }
+})();
+</script>
+{% endif %}
